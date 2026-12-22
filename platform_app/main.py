@@ -27,7 +27,8 @@ from langsmith import tracing_context
 from contextlib import asynccontextmanager
 from fastapi.responses import JSONResponse
 from .auth import OIDCVerifier
-from .provider import ModelProvider, ProviderError, GROUNDED_PROMPT
+from .provider import ModelProvider, ProviderError, grounded_messages
+from .studio import register_studio
 from .retrieval import retrieve, chunks, Embedder, hybrid_search
 from .workflows import build_workflow
 from prometheus_client import CollectorRegistry, Counter, Histogram, Gauge, generate_latest
@@ -82,6 +83,11 @@ class WorkflowIn(BaseModel):
     ticket_title: str = Field(default="",max_length=200)
     idempotency_key: str = Field(min_length=8,max_length=100)
     model: str = Field(default="local-evidence",max_length=100)
+class StudioWorkflowIn(WorkflowIn):
+    agent_instructions: str = Field(max_length=2000)
+    max_tokens: int = Field(ge=32,le=2048)
+    agent_version: int = Field(ge=1)
+
 class ActionIn(BaseModel):
     title: str = Field(min_length=1,max_length=200)
     idempotency_key: str = Field(min_length=8,max_length=100)
@@ -236,7 +242,19 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
 
     @app.get("/", include_in_schema=False)
     def portal():
+        return FileResponse(Path(__file__).with_name("studio.html"),headers={"Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'","Cache-Control":"no-store"})
+
+    @app.get("/workspace", include_in_schema=False)
+    def legacy_portal():
         return FileResponse(Path(__file__).with_name("portal.html"),headers={"Content-Security-Policy":"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'"})
+
+    @app.get("/studio.js", include_in_schema=False)
+    def studio_script():
+        return FileResponse(Path(__file__).with_name("studio.js"),media_type="application/javascript")
+
+    @app.get("/studio.css", include_in_schema=False)
+    def studio_styles():
+        return FileResponse(Path(__file__).with_name("studio.css"),media_type="text/css")
 
     @app.get("/healthz")
     def health(): return {"status":"ok"}
@@ -335,6 +353,19 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
             audit(con,p,"application.grant_revoked",aid)
         return {"revoked":True}
 
+    @app.get("/v1/identities")
+    def list_identities(p=Depends(identity)):
+        require(p,"tenant_admin")
+        with db.connect(p["tenant"]) as con:
+            return [dict(r) for r in con.execute("SELECT id,role,CASE WHEN token_hash IS NULL AND subject IS NULL THEN 0 ELSE 1 END AS active FROM identities WHERE tenant=? ORDER BY id LIMIT 200",(p["tenant"],))]
+
+    @app.get("/v1/apps/{aid}/grants")
+    def list_grants(aid:str,p=Depends(identity)):
+        require(p,"tenant_admin")
+        with db.connect(p["tenant"]) as con:
+            app_exists(con,p,aid)
+            return [dict(r) for r in con.execute("SELECT identity FROM application_grants WHERE tenant=? AND app=? ORDER BY identity LIMIT 200",(p["tenant"],aid))]
+
     @app.get("/v1/models")
     def catalog(p=Depends(identity)):
         with db.connect(p["tenant"]) as con: policy=get_policy(con,p)
@@ -378,6 +409,7 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
             con.execute("INSERT INTO documents VALUES(?,?,?,?,?,?)",(p["tenant"],aid,did,body.title,body.text,digest(body.text)))
             for (offset,part),vec in zip(parts,vectors):
                 con.execute("INSERT INTO document_chunks(tenant,app,doc,chunk_offset,text,embedding,model) VALUES(?,?,?,?,?,?,?)",(p["tenant"],aid,did,offset,part,json.dumps(vec),embedder.model))
+            con.execute("INSERT INTO studio_knowledge_revisions VALUES(?,?,1) ON CONFLICT(tenant,app) DO UPDATE SET revision=studio_knowledge_revisions.revision+1",(p["tenant"],aid))
             audit(con,p,"document.ingested",did)
         return {"id":did,"duplicate":False}
 
@@ -437,7 +469,7 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
             con.execute("UPDATE ingestion_jobs SET status='running',attempts=attempts+1,lease_until=?,lease_token=? WHERE tenant=? AND id=?",(now+120,lease,p["tenant"],row["id"]))
         try:
             with db.connect(p["tenant"]) as con:
-                requester=con.execute("SELECT id,tenant,role FROM identities WHERE tenant=? AND id=?",(p["tenant"],row["requester"])).fetchone()
+                requester=con.execute("SELECT id,tenant,role FROM identities WHERE tenant=? AND id=? AND (token_hash IS NOT NULL OR subject IS NOT NULL)",(p["tenant"],row["requester"])).fetchone()
                 if not requester: fail(403,"Requester revoked")
             result=ingest(row["app"],DocIn(title=row["title"],text=row["body"]),dict(requester))
         except Exception:
@@ -471,11 +503,20 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
         with db.write(p["tenant"]) as con:
             app_exists(con,p,aid)
             if not con.execute("DELETE FROM documents WHERE tenant=? AND app=? AND id=?",(p["tenant"],aid,did)).rowcount: fail(404,"Document not found")
+            con.execute("INSERT INTO studio_knowledge_revisions VALUES(?,?,1) ON CONFLICT(tenant,app) DO UPDATE SET revision=studio_knowledge_revisions.revision+1",(p["tenant"],aid))
             audit(con,p,"document.deleted",did)
         return {"deleted":True}
 
     @app.post("/v1/apps/{aid}/query")
     def query(aid:str,body:QueryIn,p=Depends(identity)):
+        if p["role"]=="viewer":
+            with db.connect(p["tenant"]) as con:
+                app_exists(con,p,aid)
+                if con.execute("SELECT 1 FROM studio_agents WHERE tenant=? AND app=? LIMIT 1",(p["tenant"],aid)).fetchone():
+                    fail(403,"Use a deployed production agent")
+        return execute_query(aid,body,p)
+
+    def execute_query(aid,body,p,agent_instructions=""):
         today=datetime.now(timezone.utc).date().isoformat()
         with db.connect(p["tenant"]) as con:
             app_exists(con,p,aid)
@@ -490,7 +531,7 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
             con.execute("DELETE FROM request_windows WHERE minute<?",(minute-60,))
             quota=con.execute("SELECT quota FROM tenants WHERE id=?",(p["tenant"],)).fetchone()["quota"]
             con.execute("INSERT OR IGNORE INTO usage(tenant,day) VALUES(?,?)",(p["tenant"],today))
-            if not con.execute("UPDATE usage SET reserved=reserved+?,requests=requests+1 WHERE tenant=? AND day=? AND reserved+?<=?",(len(body.question.encode())+body.max_tokens,p["tenant"],today,len(body.question.encode())+body.max_tokens,quota)).rowcount: fail(429,"Daily usage quota exceeded")
+            if not con.execute("UPDATE usage SET reserved=reserved+?,requests=requests+1 WHERE tenant=? AND day=? AND reserved+?<=?",(len(body.question.encode())+len(agent_instructions.encode())+body.max_tokens,p["tenant"],today,len(body.question.encode())+len(agent_instructions.encode())+body.max_tokens,quota)).rowcount: fail(429,"Daily usage quota exceeded")
         try: vector=encode_tracked(embedder,[body.question],aid,p,"embedding_query")[0]
         except (ValueError,httpx.HTTPError,KeyError,TypeError): fail(503,"Embedding provider unavailable")
         with db.connect(p["tenant"]) as con:
@@ -506,24 +547,23 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
             if body.model!="local-evidence" and (not current_policy["external_allowed"] or body.model not in current_policy["allowed_models"]):
                 fail(403,"Model not permitted for tenant")
             # Conservative application quota units, not provider billed tokens.
-            units=len(body.question.encode())+sum(len(e["text"].encode()) for e in evidence)+body.max_tokens
+            units=len(body.question.encode())+len(agent_instructions.encode())+sum(len(e["text"].encode()) for e in evidence)+body.max_tokens
             quota=con.execute("SELECT quota FROM tenants WHERE id=?",(p["tenant"],)).fetchone()["quota"]
             con.execute("INSERT OR IGNORE INTO usage(tenant,day) VALUES(?,?)",(p["tenant"],today))
-            extra=units-len(body.question.encode())-body.max_tokens
+            extra=units-len(body.question.encode())-len(agent_instructions.encode())-body.max_tokens
             if not con.execute("UPDATE usage SET reserved=reserved+? WHERE tenant=? AND day=? AND reserved+?<=?",(extra,p["tenant"],today,extra,quota)).rowcount: fail(429,"Daily usage quota exceeded")
             audit(con,p,"query.reserved",aid)
             if body.model!="local-evidence" and evidence:
                 cfg=getattr(provider,"routes",{}).get(body.model)
                 if not cfg: fail(400,"Unknown provider route")
-                with tracing_context(enabled=False):
-                    messages=GROUNDED_PROMPT.format_messages(payload=json.dumps({"question":body.question,"evidence":evidence}))
+                messages=grounded_messages(body.question,evidence,agent_instructions)
                 bound=sum(len(m.content.encode("utf-8")) for m in messages)+256
                 cost_event=reserve_paid(con,p,aid,"inference",body.model,cfg["type"],cfg["model"],bound,body.max_tokens)
         inference_started=datetime.now(timezone.utc)
         inference_clock=time.monotonic()
         try:
             if hasattr(provider,"complete"):
-                completion=provider.complete(body.model,body.question,evidence,body.max_tokens)
+                completion=provider.complete(body.model,body.question,evidence,body.max_tokens,agent_instructions=agent_instructions) if agent_instructions else provider.complete(body.model,body.question,evidence,body.max_tokens)
                 answer=completion.answer
             else:
                 completion=None
@@ -618,7 +658,7 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
         def propose(title):
             # Same stable approval key across recovery attempts. Approval is never automatic.
             return request_action(aid,ActionIn(title=title,idempotency_key="workflow-"+wid),p)
-        graph=build_workflow(lambda question:query(aid,QueryIn(question=question,model=body.model),p),propose,save_checkpoint)
+        graph=build_workflow(lambda question:execute_query(aid,QueryIn(question=question,model=body.model,max_tokens=getattr(body,"max_tokens",512)),p,getattr(body,"agent_instructions","")),propose,save_checkpoint)
         try:
             with tracing_context(enabled=False):
                 output=graph.invoke({"question":body.question,"ticket_title":body.ticket_title,**json.loads(checkpoint["checkpoint"])},config={"recursion_limit":8})
@@ -637,6 +677,9 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
 
     @app.post("/v1/apps/{aid}/workflows",status_code=201)
     def run_workflow(aid:str,body:WorkflowIn,p=Depends(identity)):
+        return start_workflow(aid,body,p)
+
+    def start_workflow(aid,body,p):
         require(p,"tenant_admin","developer")
         signature=digest(body.model_dump_json())
         with db.write(p["tenant"]) as con:
@@ -657,7 +700,7 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
             r=con.execute("""SELECT w.id,w.app,w.requester,c.body FROM workflow_runs w JOIN workflow_checkpoints c ON (w.tenant,w.id)=(c.tenant,c.run_id)
                 WHERE w.tenant=? AND w.state IN ('queued','running','failed') AND c.attempts<3 AND c.lease_until<=? ORDER BY w.id LIMIT 1""",(worker["tenant"],int(time.time()))).fetchone()
             if not r: return {"status":"idle"}
-            requester=con.execute("SELECT id,tenant,role FROM identities WHERE tenant=? AND id=?",(worker["tenant"],r["requester"])).fetchone()
+            requester=con.execute("SELECT id,tenant,role FROM identities WHERE tenant=? AND id=? AND (token_hash IS NOT NULL OR subject IS NOT NULL)",(worker["tenant"],r["requester"])).fetchone()
             if requester:
                 try:
                     require(dict(requester),"tenant_admin","developer")
@@ -668,7 +711,7 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
                 con.execute("UPDATE workflow_checkpoints SET attempts=3 WHERE tenant=? AND run_id=? AND lease_until<=?",(worker["tenant"],r["id"],int(time.time())))
                 con.execute("UPDATE workflow_runs SET state='failed' WHERE tenant=? AND id=? AND state IN ('queued','running','failed')",(worker["tenant"],r["id"]))
             return {"status":"revoked"}
-        return execute_workflow(r["id"],r["app"],WorkflowIn.model_validate_json(r["body"]),dict(requester))
+        return execute_workflow(r["id"],r["app"],(StudioWorkflowIn if "agent_version" in json.loads(r["body"]) else WorkflowIn).model_validate_json(r["body"]),dict(requester))
 
     app.state.recover_workflow=lambda token:recover_workflow(identity("Bearer "+token))
 
@@ -755,6 +798,19 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
         require(p,"tenant_admin")
         with db.connect(p["tenant"]) as con:
             return [dict(r) for r in con.execute("SELECT seq,actor,event,resource,ts FROM audit WHERE tenant=? ORDER BY seq DESC LIMIT 200",(p["tenant"],))]
+    def studio_model_allowed(con,p,model):
+        policy=get_policy(con,p)
+        if model not in getattr(provider,"routes",{"local-evidence":{}}): fail(400,"Unknown model")
+        if model!="local-evidence" and (not policy["external_allowed"] or model not in policy["allowed_models"]): fail(403,"Model not permitted for tenant")
+
+    def studio_ask(aid,question,spec,p):
+        return execute_query(aid,QueryIn(question=question,model=spec.model,max_tokens=spec.max_tokens),p,spec.instructions)
+
+    def studio_workflow(aid,agent_id,n,body,spec,p):
+        key="studio-"+digest(agent_id+":"+body.environment+":"+body.idempotency_key)
+        return start_workflow(aid,StudioWorkflowIn(question=body.question,ticket_title=body.ticket_title,idempotency_key=key,model=spec.model,agent_instructions=spec.instructions,max_tokens=spec.max_tokens,agent_version=n),p)
+
+    register_studio(app,db,identity,require,app_exists,audit,studio_model_allowed,studio_ask,studio_workflow)
     app.add_middleware(AdmissionGuard,max_active=int(os.getenv("MAX_ACTIVE_REQUESTS","64")),
                        on_reject=lambda status:rejected.labels(str(status)).inc())
     return app

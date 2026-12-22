@@ -61,3 +61,6 @@ The platform includes a tenant/application external-AI cost ledger, versioned ra
 
 ### Resilience and enterprise operations
 [Enterprise resilience release and operations runbook](docs/enterprise-resilience.md): shared provider admission, tenant-filtered Pub/Sub with dedicated workers, durable LangGraph checkpoints and approved-action outbox, scheduled cloud/invoice FinOps reporting, two-replica load scenarios, and isolated database restore drill. Cloud resources and optional configurations must be provisioned and verified in a sandbox before production.
+
+## Self-service Agent Studio
+Open the root web portal to build and preview declarative departmental agents, version configuration, evaluate on approved knowledge, promote through development/staging/production with independent production approval, roll back and invoke deployed agents. For a complete local demonstration, run `python scripts/studio_demo.py` with the same local BOOTSTRAP_TOKEN; connect with the printed scoped credentials. [Agent Studio operator guide](docs/agent-studio.md). The legacy operational console is at /workspace. The supported templates are grounded Q&A and independently approved ticket proposal, not arbitrary agent code execution.
