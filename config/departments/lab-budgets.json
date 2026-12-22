@@ -1,0 +1,7 @@
+{
+  "defaults": {
+    "tenant": {"daily_micros": 1000000, "monthly_micros": 10000000},
+    "application": {"daily_micros": 500000, "monthly_micros": 5000000}
+  },
+  "departments": ["hr", "finance", "maint", "it-sre", "procure", "legal", "support", "ops"]
+}

@@ -8,6 +8,11 @@ on:
       - 'deploy/gcp/**'
       - 'deploy/helm/**'
       - 'scripts/deploy_gcp.sh'
+      - 'scripts/setup_llm_gcp.sh'
+      - 'scripts/llm_config.py'
+      - 'scripts/configure_department_budgets.py'
+      - 'config/**'
+      - 'tests/test_llm_setup.py'
       - '.github/workflows/gcp-validation.yml'
 permissions:
   contents: read
@@ -40,4 +45,5 @@ jobs:
         run: |
           helm template lsk-platform deploy/helm/lsk-platform -f deploy/gcp/values.yaml -f deploy/gcp/resilience.values.example.yaml --set-string cloudSql.connectionName=demo:us-central1:lsk-ai --set-string image.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa >/tmp/resilience.yaml
           python -c 'import yaml; docs=[d for d in yaml.safe_load_all(open("/tmp/resilience.yaml")) if d]; assert any(d["kind"]=="CronJob" for d in docs); assert any(d["kind"]=="Deployment" and d["metadata"]["name"]=="lsk-worker-finance" for d in docs)'
-      - run: bash -n scripts/deploy_gcp.sh
+      - run: bash -n scripts/deploy_gcp.sh scripts/setup_llm_gcp.sh
+      - run: python -m unittest discover -s tests -p test_llm_setup.py -v
