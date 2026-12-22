@@ -1,0 +1,7 @@
+{
+  "query_project": "YOUR_QUERY_PROJECT",
+  "export_table": "YOUR_BILLING_PROJECT.YOUR_DATASET.YOUR_EXPORT_TABLE",
+  "invoice_bucket": "YOUR_APPROVED_INVOICE_BUCKET",
+  "report_bucket": "YOUR_DEDICATED_REPORT_BUCKET",
+  "max_bytes": 10000000000
+}

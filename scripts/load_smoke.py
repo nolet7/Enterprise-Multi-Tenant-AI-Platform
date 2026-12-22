@@ -12,10 +12,11 @@ import httpx
 async def run(args):
     if any(urlparse(url).hostname not in ("localhost","127.0.0.1","::1") for url in [args.url,args.secondary_url or args.url]):
         raise SystemExit("Use an authorized disposable lab via local port-forward. Live endpoints are disabled.")
-    if not 1 <= args.tenants <= 100 or not 1 <= args.concurrency <= 100 or not 1 <= args.requests <= 100000:
+    sustained=getattr(args,"confirm_sustained",False)
+    if not 1 <= args.tenants <= 100 or not 1 <= args.concurrency <= 100 or not 1 <= args.requests <= (1000000 if sustained else 100000):
         raise SystemExit("Invalid load limits")
     if args.noisy_share and args.tenants<2: raise SystemExit("Noisy scenario needs at least two tenants")
-    if not 0<=args.noisy_share<1 or args.duration<0 or args.duration>300: raise SystemExit("Invalid scenario")
+    if not 0<=args.noisy_share<1 or args.duration<0 or args.duration>(3600 if sustained else 300): raise SystemExit("Invalid scenario")
     bootstrap=os.environ["BOOTSTRAP_TOKEN"]
     async with httpx.AsyncClient(base_url=args.url,timeout=20,trust_env=False,limits=httpx.Limits(max_connections=args.concurrency,max_keepalive_connections=args.concurrency)) as client:
         async def post(path,token,body):
@@ -76,6 +77,7 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("--url",default="http://127.0.0.1:8000")
     parser.add_argument("--secondary-url")
+    parser.add_argument("--confirm-sustained",action="store_true",help="Confirm a disposable authorized lab for up to 60 minutes and 1M requests")
     parser.add_argument("--duration",type=float,default=0,help="stop after seconds or request cap")
     parser.add_argument("--noisy-share",type=float,default=0,help="fraction of traffic aimed at tenant zero; expects 429s only there")
     parser.add_argument("--tenants",type=int,default=20)

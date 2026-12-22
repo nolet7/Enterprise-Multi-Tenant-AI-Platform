@@ -69,3 +69,8 @@ Open the root web portal to build and preview declarative departmental agents, v
 
 
 For the private GCP lab, see [OpenRouter setup and departmental budgets](docs/gcp-llm-setup.md) for repeatable configuration-only deployment and explicit tenant approval.
+
+
+## Complete GCP feature rollout
+
+Follow [the GCP completion runbook](docs/gcp-completion-runbook.md) for the image build, dedicated Pub/Sub workers, LangSmith metadata opt-in, generation-level cost reconciliation, optional BigQuery reporting, enterprise access and release acceptance. Live production evidence remains required.

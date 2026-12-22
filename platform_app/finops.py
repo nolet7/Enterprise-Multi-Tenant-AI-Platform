@@ -97,12 +97,15 @@ class FinOps:
         move_model(con,tenant,day[:7],provider,model,operation,calls=1,held=reserved,unresolved=1)
         return eid,warning
 
-    def settle(self, tenant, eid, input_tokens=None, output_tokens=None):
+    def settle(self, tenant, eid, input_tokens=None, output_tokens=None, generation_id=None, error_kind=None):
         """Missing usage (including timeout) keeps estimated reservation pending reconciliation."""
         known=all(type(i) is int and 0<=i<=10**9 for i in (input_tokens,output_tokens))
         with self.db.write(tenant) as con:
             e=con.execute("SELECT * FROM cost_events WHERE tenant=? AND id=?",(tenant,eid)).fetchone()
             if not e or e["state"]!="reserved": return None
+            if generation_id or error_kind:
+                con.execute("INSERT INTO provider_call_details(tenant,event_id,generation_id,error_kind) VALUES(?,?,?,?)",
+                            (tenant,eid,generation_id,error_kind))
             if known and e["rate_version"] is not None:
                 amount=Rate(e["rate_version"],e["provider"],e["model"],e["input_rate"],e["output_rate"]).price(input_tokens,output_tokens)
                 state="estimated"

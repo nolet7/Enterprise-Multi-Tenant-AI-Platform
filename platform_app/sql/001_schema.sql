@@ -234,3 +234,9 @@ DROP POLICY IF EXISTS credential_lookup ON lab_password_sessions;
 CREATE POLICY credential_lookup ON lab_password_sessions FOR SELECT USING (token_hash=NULLIF(current_setting('app.credential',true),''));
 REVOKE ALL ON lab_password_sessions FROM PUBLIC;
 REVOKE ALL ON lab_login_windows FROM PUBLIC;
+
+CREATE TABLE IF NOT EXISTS provider_call_details(tenant TEXT NOT NULL,event_id TEXT NOT NULL,generation_id TEXT,error_kind TEXT,PRIMARY KEY(tenant,event_id),FOREIGN KEY(tenant,event_id) REFERENCES cost_events(tenant,id));
+ALTER TABLE provider_call_details ENABLE ROW LEVEL SECURITY;
+ALTER TABLE provider_call_details FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_scope ON provider_call_details;
+CREATE POLICY tenant_scope ON provider_call_details USING (tenant=current_setting('app.tenant',true)) WITH CHECK (tenant=current_setting('app.tenant',true));

@@ -174,10 +174,10 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
         if warning: finops_events.labels("budget_warning").inc()
         return eid
 
-    def settle_paid(p,eid,operation,inputs=None,outputs=None,success=True):
+    def settle_paid(p,eid,operation,inputs=None,outputs=None,success=True,generation_id=None,error_kind=None):
         if not eid: return
         limiter.release(eid,success)
-        settled=finops.settle(p["tenant"],eid,inputs,outputs)
+        settled=finops.settle(p["tenant"],eid,inputs,outputs,generation_id,error_kind)
         if settled:
             finops_events.labels(settled["state"]).inc()
             if settled["over_reservation"]: finops_events.labels("reservation_exceeded").inc()
@@ -407,6 +407,13 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
         with db.connect(p["tenant"]) as con: policy=get_policy(con,p)
         return [r for r in provider.catalog() if not r["external"] or (policy["external_allowed"] and r["id"] in policy["allowed_models"])] if hasattr(provider,"catalog") else []
 
+    @app.get("/v1/tenants/{tenant}/policy")
+    def read_policy(tenant:str,authorization:str=Header(default="")):
+        if not bootstrap or not secrets.compare_digest(authorization,"Bearer "+bootstrap): fail(403,"Platform policy administrator required")
+        with db.connect(tenant) as con:
+            if not con.execute("SELECT 1 FROM tenants WHERE id=?",(tenant,)).fetchone(): fail(404,"Tenant not found")
+            return get_policy(con,{"tenant":tenant})
+
     @app.put("/v1/tenants/{tenant}/policy")
     def set_policy(tenant:str,body:PolicyIn,authorization:str=Header(default="")):
         if not bootstrap or not secrets.compare_digest(authorization,"Bearer "+bootstrap): fail(403,"Platform policy administrator required")
@@ -612,15 +619,17 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
             else:
                 completion=None
                 answer=provider.answer(body.question,evidence,body.max_tokens)
-        except ProviderError:
-            settle_paid(p,cost_event,"inference",success=False)
+        except ProviderError as exc:
+            settle_paid(p,cost_event,"inference",success=False,generation_id=getattr(exc,"generation_id",None),error_kind=getattr(exc,"kind","provider_error"))
             model_latency.labels("failed").observe(time.monotonic()-inference_clock)
             metadata_tracer.emit(current_policy,inference_started,len(evidence),0,0,False)
             with db.write(p["tenant"]) as con: audit(con,p,"query.provider_failed",aid)
             fail(503,"Model provider unavailable")
         settle_paid(p,cost_event,"inference",
                     completion.input_tokens if completion and getattr(completion,"usage_reported",False) else None,
-                    completion.output_tokens if completion and getattr(completion,"usage_reported",False) else None)
+                    completion.output_tokens if completion and getattr(completion,"usage_reported",False) else None,
+                    generation_id=getattr(completion,"generation_id",None),
+                    error_kind="missing_usage" if cost_event and not getattr(completion,"usage_reported",False) else None)
         with db.write(p["tenant"]) as con:
             audit(con,p,"query.completed",aid)
             if completion:
@@ -656,7 +665,7 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
         month=month or datetime.now(timezone.utc).strftime("%Y-%m")
         if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])",month) or not 1<=limit<=200: fail(400,"Invalid month or page size")
         with db.connect(p["tenant"]) as con:
-            return [dict(r) for r in con.execute("SELECT * FROM cost_events WHERE tenant=? AND month=? AND id>? ORDER BY id LIMIT ?",(p["tenant"],month,after,limit))]
+            return [dict(r) for r in con.execute("SELECT e.*,d.generation_id,d.error_kind FROM cost_events e LEFT JOIN provider_call_details d ON e.tenant=d.tenant AND e.id=d.event_id WHERE e.tenant=? AND e.month=? AND e.id>? ORDER BY e.id LIMIT ?",(p["tenant"],month,after,limit))]
 
     @app.post("/v1/tenants/{tenant}/finops/events/{eid}/reconcile")
     def reconcile_event(tenant:str,eid:str,body:ReconcileIn,authorization:str=Header(default="")):

@@ -1,0 +1,33 @@
+{{- if .Values.managedPrometheus.enabled }}
+apiVersion: monitoring.googleapis.com/v1
+kind: Rules
+metadata:
+  name: {{ .Release.Name }}-alerts
+spec:
+  groups:
+    - name: lsk-platform
+      interval: 30s
+      rules:
+        - alert: LSKPlatformHighErrorRate
+          expr: sum(rate(platform_http_requests_total{status=~"5.."}[5m])) / clamp_min(sum(rate(platform_http_requests_total[5m])), 0.001) > 0.02
+          for: 5m
+          labels: {severity: critical}
+          annotations: {summary: "Platform 5xx rate above 2 percent"}
+        - alert: LSKPlatformLatency
+          expr: histogram_quantile(0.95,sum by (le)(rate(platform_http_request_duration_seconds_bucket[5m]))) > 2
+          for: 5m
+          labels: {severity: warning}
+          annotations: {summary: "Platform p95 above two seconds"}
+        - alert: LSKFinOpsUncertainCharge
+          expr: sum(increase(platform_finops_events_total{outcome=~"unknown|unpriced|reservation_exceeded|configuration_denied"}[15m])) > 0
+          labels: {severity: warning}
+          annotations: {summary: "Inspect uncertain AI provider charges"}
+        - alert: LSKFinOpsBudget
+          expr: sum(increase(platform_finops_events_total{outcome=~"budget_warning|budget_denied"}[15m])) > 0
+          labels: {severity: warning}
+          annotations: {summary: "Review departmental monetary budget"}
+        - alert: LSKProviderThrottled
+          expr: sum(increase(platform_distributed_rate_denials_total[5m])) > 0
+          labels: {severity: warning}
+          annotations: {summary: "Provider admission rejected traffic"}
+{{- end }}

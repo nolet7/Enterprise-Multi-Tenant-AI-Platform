@@ -1,0 +1,16 @@
+# Requires an existing, operator-approved private HTTPS ingress controller,
+# DNS, TLS secret, public OAuth client with PKCE and tested identity bindings.
+scale:
+  labPasswordLogin: false
+enterpriseAccess:
+  enabled: true
+  ingressClass: internal-approved
+  host: agents.example.com
+  tlsSecret: lsk-platform-tls
+  oidc:
+    issuer: https://id.example.com
+    audience: lsk-platform
+    jwksUrl: https://id.example.com/.well-known/jwks.json
+    browserClientId: lsk-studio
+    authorizationUrl: https://id.example.com/authorize
+    tokenUrl: https://id.example.com/token

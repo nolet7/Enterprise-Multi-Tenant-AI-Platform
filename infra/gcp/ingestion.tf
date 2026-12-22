@@ -59,6 +59,7 @@ output "ingestion_topic" {
 }
 output "ingestion_workers" {
   value = { for k, sub in google_pubsub_subscription.worker : k => {
+    tenant_id = var.ingestion_tenants[k]
     subscription = sub.id
     service_account = google_service_account.worker[k].email
   } }

@@ -1,6 +1,14 @@
-.git
-.env
-data
-.venv
-__pycache__
-tests
+# Send only runtime sources and dependency lockfile to the build context.
+*
+!Dockerfile
+!requirements.txt
+!platform_app/
+!platform_app/**
+!scripts/
+!scripts/**
+**/__pycache__/
+**/*.pyc
+**/.env*
+**/*.tfstate*
+**/*.tfvars*
+**/*.tfplan

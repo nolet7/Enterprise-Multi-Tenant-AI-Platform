@@ -64,3 +64,17 @@ finopsReport:
   serviceAccount: lsk-finops
   configMap: lsk-finops-config
   schedule: "15 7 * * *"
+
+# Existing approved TLS ingress controller and OIDC provider required; off by default.
+enterpriseAccess:
+  enabled: false
+  ingressClass: ""
+  host: ""
+  tlsSecret: ""
+  oidc:
+    issuer: ""
+    audience: ""
+    jwksUrl: ""
+    browserClientId: ""
+    authorizationUrl: ""
+    tokenUrl: ""

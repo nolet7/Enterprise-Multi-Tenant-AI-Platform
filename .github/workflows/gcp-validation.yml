@@ -9,6 +9,13 @@ on:
       - 'deploy/helm/**'
       - 'scripts/deploy_gcp.sh'
       - 'scripts/setup_llm_gcp.sh'
+      - 'scripts/activate_gcp_features.py'
+      - 'scripts/prepare_gcp_features.py'
+      - 'scripts/enable_langsmith.py'
+      - 'scripts/reconcile_openrouter.py'
+      - 'scripts/verify_gcp_release.py'
+      - 'scripts/build_gcp_image.sh'
+      - 'tests/test_completion_features.py'
       - 'scripts/llm_config.py'
       - 'scripts/configure_department_budgets.py'
       - 'config/**'
@@ -47,3 +54,10 @@ jobs:
           python -c 'import yaml; docs=[d for d in yaml.safe_load_all(open("/tmp/resilience.yaml")) if d]; assert any(d["kind"]=="CronJob" for d in docs); assert any(d["kind"]=="Deployment" and d["metadata"]["name"]=="lsk-worker-finance" for d in docs)'
       - run: bash -n scripts/deploy_gcp.sh scripts/setup_llm_gcp.sh
       - run: python -m unittest discover -s tests -p test_llm_setup.py -v
+      - name: Enterprise access and automation validation
+        run: |
+          bash -n scripts/build_gcp_image.sh
+          python -m unittest discover -s tests -p test_completion_features.py -v
+          helm template lsk-platform deploy/helm/lsk-platform -f deploy/gcp/values.yaml -f deploy/gcp/enterprise-access.values.example.yaml --set-string cloudSql.connectionName=demo:us-central1:lsk-ai --set-string image.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa >/tmp/enterprise-access.yaml
+          python -c 'import yaml; docs=[d for d in yaml.safe_load_all(open("/tmp/enterprise-access.yaml")) if d]; assert any(d["kind"]=="Ingress" for d in docs); assert any(d["kind"]=="Rules" for d in docs)'
+          if helm template lsk-platform deploy/helm/lsk-platform -f deploy/gcp/values.yaml -f deploy/gcp/enterprise-access.values.example.yaml --set scale.labPasswordLogin=true --set-string cloudSql.connectionName=demo:us-central1:lsk-ai --set-string image.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa >/dev/null 2>&1; then echo "Insecure profile unexpectedly accepted"; exit 1; fi

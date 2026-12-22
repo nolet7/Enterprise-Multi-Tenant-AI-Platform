@@ -1,0 +1,51 @@
+{{- if .Values.enterpriseAccess.enabled }}
+{{- if .Values.scale.labPasswordLogin }}
+{{- fail "Enterprise ingress cannot be enabled with lab password login" }}
+{{- end }}
+{{- if not .Values.postgres.enabled }}
+{{- fail "Enterprise access requires PostgreSQL" }}
+{{- end }}
+{{- $a := .Values.enterpriseAccess }}
+{{- $host := required "enterpriseAccess.host required" $a.host }}
+{{- if not (regexMatch "^[a-zA-Z0-9][a-zA-Z0-9.-]+[a-zA-Z0-9]$" $host) }}
+{{- fail "enterpriseAccess.host must be a fixed DNS hostname" }}
+{{- end }}
+{{- range $url := list $a.oidc.issuer $a.oidc.jwksUrl $a.oidc.authorizationUrl $a.oidc.tokenUrl }}
+{{- if not (hasPrefix "https://" $url) }}
+{{- fail "All OIDC endpoints must use HTTPS" }}
+{{- end }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-oidc
+data:
+  OIDC_ISSUER: {{ $a.oidc.issuer | quote }}
+  OIDC_AUDIENCE: {{ required "OIDC audience required" $a.oidc.audience | quote }}
+  OIDC_JWKS_URL: {{ $a.oidc.jwksUrl | quote }}
+  OIDC_BROWSER_CLIENT_ID: {{ required "Public OIDC client ID required" $a.oidc.browserClientId | quote }}
+  OIDC_BROWSER_AUTH_URL: {{ $a.oidc.authorizationUrl | quote }}
+  OIDC_BROWSER_TOKEN_URL: {{ $a.oidc.tokenUrl | quote }}
+  OIDC_BROWSER_REDIRECT_URI: {{ printf "https://%s/" $host | quote }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ .Release.Name }}-enterprise
+spec:
+  ingressClassName: {{ required "Approved ingress class required" $a.ingressClass | quote }}
+  tls:
+    - hosts: [{{ $host | quote }}]
+      secretName: {{ required "Existing TLS secret required" $a.tlsSecret | quote }}
+  rules:
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ .Release.Name }}
+                port:
+                  number: 8000
+{{- end }}

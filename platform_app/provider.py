@@ -1,5 +1,6 @@
 """Explicit provider routes. Network egress requires tenant opt-in."""
 import os
+import re
 import json
 import time
 import threading
@@ -19,7 +20,23 @@ def grounded_messages(query,evidence,agent_instructions=""):
     with tracing_context(enabled=False):
         return GROUNDED_PROMPT.format_messages(payload=json.dumps(payload))
 
-class ProviderError(Exception): pass
+class ProviderError(Exception):
+    def __init__(self, message="Model provider unavailable", kind="provider_error", generation_id=None):
+        super().__init__(message)
+        self.kind = kind
+        self.generation_id = generation_id
+
+def safe_generation_id(value):
+    return value if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,96}", value) else None
+
+def error_kind(exc):
+    if isinstance(exc, httpx.TimeoutException): return "timeout"
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = exc.response.status_code
+        return "http_429" if code == 429 else "http_5xx" if code >= 500 else "http_4xx"
+    if isinstance(exc, httpx.RequestError): return "transport"
+    return "invalid_response"
+
 
 @dataclass
 class Completion:
@@ -28,6 +45,7 @@ class Completion:
     input_tokens: int = 0
     output_tokens: int = 0
     usage_reported: bool = False
+    generation_id: str | None = None
 
 class ModelProvider:
     def __init__(self, transport=None, bedrock_client=None):
@@ -73,6 +91,7 @@ class ModelProvider:
             if until>time.monotonic(): raise ProviderError("Provider circuit open")
         messages=grounded_messages(query,evidence,agent_instructions)
         instructions,prompt=messages[0].content,messages[1].content
+        generation_id=None
         try:
             if cfg["type"]=="bedrock":
                 if self.bedrock_client: client=self.bedrock_client
@@ -87,12 +106,13 @@ class ModelProvider:
                 with httpx.Client(timeout=20,transport=self.transport,follow_redirects=False,trust_env=False) as client:
                     r=client.post(cfg["url"].rstrip("/")+"/chat/completions",headers={"Authorization":"Bearer "+os.getenv(cfg.get("key_env","MODEL_API_KEY"),"")},json={"model":cfg["model"],"max_tokens":max_tokens,"messages":[{"role":"system","content":instructions},{"role":"user","content":prompt}]})
                     r.raise_for_status(); response=r.json()
+                generation_id=safe_generation_id(response.get("id"))
                 answer=response["choices"][0]["message"]["content"]; usage=response.get("usage",{}); reported="prompt_tokens" in usage and "completion_tokens" in usage; it=usage.get("prompt_tokens",0); ot=usage.get("completion_tokens",0)
             if not isinstance(answer,str) or not answer or not all(isinstance(n,int) and n>=0 for n in (it,ot)): raise ValueError("Invalid model response")
         except Exception as exc:
             with self.lock:
                 n,_=self.failures.get(route,(0,0)); n+=1
                 self.failures[route]=(n,time.monotonic()+30 if n>=3 else 0)
-            raise ProviderError("Model provider unavailable") from exc
+            raise ProviderError("Model provider unavailable",error_kind(exc),generation_id) from exc
         with self.lock: self.failures.pop(route,None)
-        return Completion(answer,route,it,ot,reported)
+        return Completion(answer,route,it,ot,reported,generation_id)

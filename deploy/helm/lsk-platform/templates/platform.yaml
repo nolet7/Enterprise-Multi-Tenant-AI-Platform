@@ -38,6 +38,9 @@ spec:
       {{- if .Values.postgres.enabled }}
       annotations:
         checksum/scale: {{ include (print $.Template.BasePath "/scale-config.yaml") . | sha256sum }}
+        {{- if .Values.enterpriseAccess.enabled }}
+        checksum/oidc: {{ include (print $.Template.BasePath "/enterprise-access.yaml") . | sha256sum }}
+        {{- end }}
       {{- end }}
     spec:
       terminationGracePeriodSeconds: 60
@@ -82,6 +85,10 @@ spec:
             {{- if .Values.postgres.enabled }}
             - configMapRef:
                 name: {{ .Release.Name }}-scale
+            {{- end }}
+            {{- if .Values.enterpriseAccess.enabled }}
+            - configMapRef:
+                name: {{ .Release.Name }}-oidc
             {{- end }}
             {{- with .Values.extraEnvFrom }}
             {{- toYaml . | nindent 12 }}
