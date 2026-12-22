@@ -13,6 +13,8 @@ def main():
     assert "PersistentVolumeClaim" in local
     assert "PersistentVolumeClaim" not in gcp
     assert {"Deployment", "Service", "HorizontalPodAutoscaler", "PodDisruptionBudget", "PodMonitoring"} <= gcp.keys()
+    scale = gcp["ConfigMap"]["data"]
+    assert scale["PROVIDER_TPM"] == "1000000", "TPM must be quoted decimal, not scientific notation"
     deployment = gcp["Deployment"]["spec"]
     assert "replicas" not in deployment, "HPA owns replica count"
     pod = deployment["template"]["spec"]

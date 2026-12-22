@@ -34,6 +34,8 @@ jobs:
           helm template lsk-platform deploy/helm/lsk-platform "${args[@]}" --set cloudSql.migration.enabled=true --show-only templates/gcp-migration.yaml >/tmp/migration.yaml
           python -m pip install PyYAML
           python scripts/check_gcp_manifests.py /tmp/local.yaml /tmp/gcp.yaml /tmp/migration.yaml
+          helm template lsk-platform deploy/helm/lsk-platform "${args[@]}" --show-only templates/scale-config.yaml | python scripts/check_scale_config.py
+          helm template lsk-platform deploy/helm/lsk-platform "${args[@]}" --set scale.providerTpm=2000000 --show-only templates/scale-config.yaml | python scripts/check_scale_config.py
       - name: Render dedicated workers and billing CronJob
         run: |
           helm template lsk-platform deploy/helm/lsk-platform -f deploy/gcp/values.yaml -f deploy/gcp/resilience.values.example.yaml --set-string cloudSql.connectionName=demo:us-central1:lsk-ai --set-string image.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa >/tmp/resilience.yaml

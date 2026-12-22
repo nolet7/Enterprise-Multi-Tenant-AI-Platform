@@ -16,6 +16,12 @@ connection=$(tf sql_connection_name)
 ingestion_topic=$(tf ingestion_topic)
 runtime_sa=$(tf runtime_service_account)
 migration_sa=$(tf migration_service_account)
+chart=deploy/helm/lsk-platform
+args=(-f deploy/gcp/values.yaml)
+if [[ -n "${PLATFORM_VALUES_FILE:-}" ]]; then args+=(-f "$PLATFORM_VALUES_FILE"); fi
+args+=(--set-string "ingestion.topic=$ingestion_topic" --set-string "image.repository=$repo" --set-string "image.digest=$digest" --set-string "cloudSql.connectionName=$connection")
+# Validate rendered numeric environment variables before changing cloud resources.
+helm template lsk-platform "$chart" --namespace "$ns" "${args[@]}" --show-only templates/scale-config.yaml | python scripts/check_scale_config.py
 # Avoid deploying into an unrelated current context.
 gcloud container clusters get-credentials "$cluster" --region "$region" --project "$project"
 context="gke_${project}_${region}_${cluster}"
@@ -49,10 +55,6 @@ if any(not re.fullmatch(r"[0-9a-fA-F]{64}", v) for v in values.values()):
 PYCODE
 # The operator's Kubernetes privileges must be restricted. Use server-side apply to avoid last-applied copies.
 k create secret generic lsk-migration-secrets --from-file=migration-database-url="$tmp/owner-url" --from-file=database-app-password="$tmp/db-app" --dry-run=client -o yaml | k apply --server-side -f -
-chart=deploy/helm/lsk-platform
-args=(-f deploy/gcp/values.yaml)
-if [[ -n "${PLATFORM_VALUES_FILE:-}" ]]; then args+=(-f "$PLATFORM_VALUES_FILE"); fi
-args+=(--set-string "ingestion.topic=$ingestion_topic" --set-string "image.repository=$repo" --set-string "image.digest=$digest" --set-string "cloudSql.connectionName=$connection")
 # A fixed job name prevents accidental parallel migrations. An unfinished job must be reviewed.
 if k get job lsk-platform-migrate >/dev/null 2>&1; then
   [[ "$(k get job lsk-platform-migrate -o jsonpath='{.status.succeeded}')" == "1" ]] || { echo 'Previous migration job requires operator review' >&2; exit 1; }
