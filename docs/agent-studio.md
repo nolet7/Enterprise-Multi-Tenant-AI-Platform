@@ -53,3 +53,6 @@ Configure the existing verifier (OIDC_ISSUER, OIDC_AUDIENCE, OIDC_JWKS_URL) and 
 
 ## Verification
 See [production readiness](production-readiness.md) for local verification and environment-dependent acceptance gates. The browser smoke exercises the real Studio UI on a disposable API; never run the seed or smoke against production.
+
+## Onboard reference departments in the deployed sandbox
+With the authorized GKE service port-forward running on 127.0.0.1:8000, run `python scripts/onboard_departments.py` for a dry run. Then supply the bootstrap credential via BOOTSTRAP_TOKEN or the interactive prompt and run `python scripts/onboard_departments.py --apply`. Creates eight separate departmental tenants, admin/developer/viewer identities, one application per tenant, and verifies developer/viewer access. Credentials are saved outside the repository in `~/.lsk-ai/department_credentials` (restrict NTFS ACLs on Windows). The output directory is an intentional one-time guard; do not rerun blindly after a partial failure. This creates workspaces, not deployed agents or tenant-specific Pub/Sub workers. See resilience guide for tenant-worker provisioning. Never commit credential files.
