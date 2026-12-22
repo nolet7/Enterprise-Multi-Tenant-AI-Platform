@@ -1,0 +1,46 @@
+# Create a dedicated tenant-scoped token secret first. Replace IMAGE_WITH_DIGEST and tenant slug.
+# Repeat with distinct secrets and names for each tenant. Do not use the bootstrap token.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lsk-ingestion-TENANT
+  namespace: lsk-platform
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: lsk-ingestion-TENANT
+  template:
+    metadata:
+      labels:
+        app: lsk-ingestion-TENANT
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: worker
+          image: IMAGE_WITH_DIGEST
+          command: ["python", "scripts/ingestion_worker.py"]
+          env:
+            - name: PLATFORM_URL
+              value: http://lsk-platform:8000
+            - name: PLATFORM_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: lsk-ingestion-TENANT
+                  key: token
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]

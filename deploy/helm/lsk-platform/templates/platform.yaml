@@ -1,3 +1,6 @@
+{{- if and .Values.cloudSql.enabled (not .Values.postgres.enabled) }}
+{{- fail "cloudSql.enabled requires postgres.enabled" }}
+{{- end }}
 {{- if not .Values.postgres.enabled }}
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -15,7 +18,9 @@ kind: Deployment
 metadata:
   name: {{ .Release.Name }}
 spec:
+  {{- if not (and .Values.postgres.enabled .Values.autoscaling.enabled) }}
   replicas: {{ if .Values.postgres.enabled }}{{ .Values.replicaCount }}{{ else }}1{{ end }}
+  {{- end }}
   strategy:
     type: {{ if .Values.postgres.enabled }}RollingUpdate{{ else }}Recreate{{ end }}
   selector:
@@ -27,18 +32,30 @@ spec:
         app.kubernetes.io/instance: {{ .Release.Name }}
     spec:
       automountServiceAccountToken: false
+      {{- if .Values.cloudSql.enabled }}
+      serviceAccountName: {{ required "cloudSql.runtimeServiceAccount required" .Values.cloudSql.runtimeServiceAccount }}
+      {{- end }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
         fsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
+      {{- if .Values.cloudSql.enabled }}
+      initContainers:
+        {{- include "lsk.cloudSqlProxy" . | nindent 8 }}
+      {{- end }}
       containers:
         - name: platform
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          image: {{ include "lsk.image" . | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
-            - containerPort: 8000
+            - name: http
+              containerPort: 8000
+          {{- with .Values.extraEnvFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           env:
             - name: BOOTSTRAP_TOKEN
               valueFrom:
@@ -63,6 +80,12 @@ spec:
               drop: [ALL]
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
+          startupProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            failureThreshold: 30
+            periodSeconds: 5
           readinessProbe:
             httpGet:
               path: /readyz
@@ -86,5 +109,6 @@ spec:
   selector:
     app.kubernetes.io/instance: {{ .Release.Name }}
   ports:
-    - port: 8000
+    - name: http
+      port: 8000
       targetPort: 8000

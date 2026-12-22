@@ -1,0 +1,50 @@
+{{- if and .Values.cloudSql.enabled .Values.cloudSql.migration.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-migrate
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      serviceAccountName: {{ .Values.cloudSql.migrationServiceAccount }}
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        {{- include "lsk.cloudSqlProxy" . | nindent 8 }}
+      containers:
+        - name: migrate
+          image: {{ include "lsk.image" . | quote }}
+          command: ["python", "scripts/migrate.py"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          env:
+            - name: MIGRATION_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.cloudSql.migration.existingSecret }}
+                  key: migration-database-url
+            - name: DATABASE_APP_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.cloudSql.migration.existingSecret }}
+                  key: database-app-password
+            - name: DATABASE_APP_ROLE
+              value: lsk_app
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+{{- end }}

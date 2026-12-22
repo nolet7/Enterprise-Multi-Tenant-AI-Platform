@@ -1,0 +1,37 @@
+name: GCP deployment validation
+on:
+  push:
+    branches: ['feature/gcp-deployment']
+  pull_request:
+    paths:
+      - 'infra/gcp/**'
+      - 'deploy/gcp/**'
+      - 'deploy/helm/**'
+      - 'scripts/deploy_gcp.sh'
+      - '.github/workflows/gcp-validation.yml'
+permissions:
+  contents: read
+jobs:
+  terraform:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform -chdir=infra/gcp init -backend=false
+      - run: terraform -chdir=infra/gcp validate
+  helm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - run: helm lint deploy/helm/lsk-platform
+      - name: Render both deployment profiles and migration
+        run: |
+          helm template local deploy/helm/lsk-platform >/tmp/local.yaml
+          args=(-f deploy/gcp/values.yaml --set-string cloudSql.connectionName=demo:us-central1:lsk-ai --set-string image.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
+          helm lint deploy/helm/lsk-platform "${args[@]}"
+          helm template lsk-platform deploy/helm/lsk-platform "${args[@]}" >/tmp/gcp.yaml
+          helm template lsk-platform deploy/helm/lsk-platform "${args[@]}" --set cloudSql.migration.enabled=true --show-only templates/gcp-migration.yaml >/tmp/migration.yaml
+          python -m pip install PyYAML
+          python scripts/check_gcp_manifests.py /tmp/local.yaml /tmp/gcp.yaml /tmp/migration.yaml
+      - run: bash -n scripts/deploy_gcp.sh

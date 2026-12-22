@@ -1,0 +1,48 @@
+# Optional: review actual GKE DNS, managed collector namespaces, and egress requirements before applying.
+# Replace CLOUD_SQL_PRIVATE_IP/32 with terraform output -raw sql_private_ip plus /32.
+# This permits HTTPS to external approved destinations at network level; enforce narrower egress via
+# Cloud NGFW/secure proxy if required. Application model allowlist still governs AI routes.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: lsk-platform-runtime
+  namespace: lsk-platform
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: lsk-platform
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: {}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gmp-system
+      ports:
+        - protocol: TCP
+          port: 8000
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: 169.254.169.254/32
+      ports:
+        - protocol: TCP
+          port: 80
+    - to:
+        - ipBlock:
+            cidr: CLOUD_SQL_PRIVATE_IP/32
+      ports:
+        - protocol: TCP
+          port: 3307
+    - ports:
+        - protocol: TCP
+          port: 443

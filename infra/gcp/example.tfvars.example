@@ -1,0 +1,9 @@
+project_id = "YOUR_PROJECT_ID"
+region = "us-central1"
+admin_cidr = "203.0.113.10/32" # Replace with your approved public IP.
+node_zones = ["us-central1-a", "us-central1-b"]
+# For a disposable, lower-cost lab only:
+# node_zones = ["us-central1-a"]
+# db_ha = false
+# db_tier = "db-custom-1-3840"
+# max_nodes = 2

@@ -1,0 +1,23 @@
+# Set connectionName and immutable image digest through scripts/deploy_gcp.sh.
+postgres:
+  enabled: true
+replicaCount: 2
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 5
+  targetCPU: 70
+cloudSql:
+  enabled: true
+managedPrometheus:
+  enabled: true
+resources:
+  requests:
+    cpu: 250m
+    memory: 256Mi
+  limits:
+    cpu: "1"
+    memory: 768Mi
+# ClusterIP only; public ingress intentionally not enabled.
+networkPolicy:
+  enabled: false

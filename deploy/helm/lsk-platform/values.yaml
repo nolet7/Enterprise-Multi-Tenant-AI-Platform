@@ -1,6 +1,7 @@
 image:
   repository: lsk-platform
   tag: local
+  digest: ""
   pullPolicy: IfNotPresent
 existingSecret: lsk-platform-secrets
 storage: 2Gi
@@ -25,3 +26,18 @@ networkPolicy:
   # Explicit approved namespace/pod egress selectors. Empty means deny all.
   egress: []
   ingress: []
+
+
+# GCP profile only: Workload Identity service accounts are created out of band.
+cloudSql:
+  enabled: false
+  connectionName: ""
+  proxyImage: gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.14.1
+  runtimeServiceAccount: lsk-runtime
+  migrationServiceAccount: lsk-migration
+  migration:
+    enabled: false
+    existingSecret: lsk-migration-secrets
+managedPrometheus:
+  enabled: false
+extraEnvFrom: []

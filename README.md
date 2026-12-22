@@ -49,3 +49,6 @@ python -m evaluation.run
 ```
 Set TEST_DATABASE_URL to a disposable migrated PostgreSQL database to enable real RLS integration tests. See [verification](docs/verification.md), [architecture](docs/architecture.md), [runbook](docs/runbook.md), [remaining readiness requirements](docs/roadmap.md).
 The optional [Terraform EKS/RDS foundation](infra/terraform/README.md), [Helm chart](deploy/helm/lsk-platform), [Argo CD manifest](deploy/argocd/application.yaml) require independent validation and cloud approval. No paid resources were created. CI includes database, protocol, dependency/security and manifest checks; remote status must be inspected in Actions.
+
+## Google Cloud (GCP) deployment
+The [GKE + Cloud SQL deployment guide](infra/gcp/README.md) describes a separate Google Cloud profile on branch `feature/gcp-deployment`. It includes Terraform, an immutable Artifact Registry release, Workload Identity, private Cloud SQL connectivity, migration job, Helm HPA/PDB, Cloud Logging and managed Prometheus. The AWS path remains available. No GCP resources have been provisioned.
