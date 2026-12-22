@@ -118,7 +118,7 @@ For queued ingestion, create one tenant admin token per tenant in a Kubernetes s
 - For business user traffic, configure approved internal ingress or external HTTPS load balancing with authentication, certificates and private access controls. Avoid exposing metrics and administrative endpoints publicly. No ingress is provisioned by default.
 - Use the GCP Helm values with an Argo CD Application pointing to this branch after migration/secret setup; disable automated sync until the first release and avoid dual Helm/Argo CD release ownership. GitOps image promotion should update the digest.
 - Establish alerts for latency, errors, saturation, database utilization, backups and token quota. Managed Prometheus dashboard/alert integration and load/DR tests are follow-up work.
-- Review Cloud SQL connection limits before scaling, as current API opens per-transaction connections. The application's durable agent crash recovery and per-app grants remain open as documented in the original roadmap.
+- Review Cloud SQL connection limits before scaling, using the v1.1 bounded per-process connection pool. The application's durable agent crash recovery and per-app grants remain open as documented in the original roadmap.
 
 ## 7. Rollback and cleanup
 
@@ -134,3 +134,6 @@ Rollback does not undo database schema changes. Test forward-compatible migratio
 - [Cloud SQL connectivity from GKE](https://cloud.google.com/sql/docs/postgres/connect-kubernetes-engine)
 - [Workload Identity Federation for GKE](https://cloud.google.com/kubernetes-engine/docs/how-to/workload-identity)
 - [Cloud SQL PostgreSQL extensions](https://cloud.google.com/sql/docs/postgres/extensions)
+
+## v1.1 scaling and AI observability
+The PostgreSQL Helm profile enables explicit app grants and bounded connection pools. Set `scale.dbPoolMax`, `scale.maxActiveRequests`, `scale.modelMaxConcurrent` and HPA maximum only after calculating database and provider limits with rollout headroom. Add additional developer/viewer application grants before switching existing tenants to explicit mode. For LangSmith metadata-only tracing, provide the key in a restricted Kubernetes secret via `extraEnvFrom`, set PLATFORM_LANGSMITH_METADATA=1 and obtain explicit tenant allowlist permission. See [enterprise scale review](../../docs/enterprise-scale-review.md). This deployment profile is not a validated high-traffic cloud release.

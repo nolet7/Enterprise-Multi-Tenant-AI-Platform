@@ -41,3 +41,9 @@ cloudSql:
 managedPrometheus:
   enabled: false
 extraEnvFrom: []
+
+scale:
+  appAccessMode: explicit
+  dbPoolMax: 8
+  maxActiveRequests: 64
+  modelMaxConcurrent: 12

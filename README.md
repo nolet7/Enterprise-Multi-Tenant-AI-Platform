@@ -52,3 +52,6 @@ The optional [Terraform EKS/RDS foundation](infra/terraform/README.md), [Helm ch
 
 ## Google Cloud (GCP) deployment
 The [GKE + Cloud SQL deployment guide](infra/gcp/README.md) describes a separate Google Cloud profile on branch `feature/gcp-deployment`. It includes Terraform, an immutable Artifact Registry release, Workload Identity, private Cloud SQL connectivity, migration job, Helm HPA/PDB, Cloud Logging and managed Prometheus. The AWS path remains available. No GCP resources have been provisioned.
+
+## Enterprise-scale hardening (v1.1)
+See [enterprise-scale review and capacity gates](docs/enterprise-scale-review.md) for implemented connection pooling, bounded admission, indexed retrieval, app-specific authorization, LangChain Core prompts, opt-in LangSmith metadata tracing, test evidence and the proposed large-scale architecture. The reference is not certified for live high-traffic production. PostgreSQL runtime pools must be sized together with maximum deployment replicas.

@@ -23,6 +23,11 @@ spec:
   {{- end }}
   strategy:
     type: {{ if .Values.postgres.enabled }}RollingUpdate{{ else }}Recreate{{ end }}
+    {{- if .Values.postgres.enabled }}
+    rollingUpdate:
+      maxSurge: 25%
+      maxUnavailable: 0
+    {{- end }}
   selector:
     matchLabels:
       app.kubernetes.io/instance: {{ .Release.Name }}
@@ -30,7 +35,27 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/instance: {{ .Release.Name }}
+      {{- if .Values.postgres.enabled }}
+      annotations:
+        checksum/scale: {{ include (print $.Template.BasePath "/scale-config.yaml") . | sha256sum }}
+      {{- end }}
     spec:
+      terminationGracePeriodSeconds: 60
+      {{- if .Values.postgres.enabled }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ .Release.Name }}
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ .Release.Name }}
+      {{- end }}
       automountServiceAccountToken: false
       {{- if .Values.cloudSql.enabled }}
       serviceAccountName: {{ required "cloudSql.runtimeServiceAccount required" .Values.cloudSql.runtimeServiceAccount }}
@@ -52,9 +77,15 @@ spec:
           ports:
             - name: http
               containerPort: 8000
-          {{- with .Values.extraEnvFrom }}
+          {{- if or .Values.postgres.enabled .Values.extraEnvFrom }}
           envFrom:
+            {{- if .Values.postgres.enabled }}
+            - configMapRef:
+                name: {{ .Release.Name }}-scale
+            {{- end }}
+            {{- with .Values.extraEnvFrom }}
             {{- toYaml . | nindent 12 }}
+            {{- end }}
           {{- end }}
           env:
             - name: BOOTSTRAP_TOKEN

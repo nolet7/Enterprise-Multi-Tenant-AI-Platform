@@ -1,4 +1,6 @@
 import sqlite3
+import os
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -7,6 +9,8 @@ PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS tenants(id TEXT PRIMARY KEY, name TEXT NOT NULL, quota INTEGER NOT NULL CHECK(quota>0));
 CREATE TABLE IF NOT EXISTS identities(id TEXT PRIMARY KEY, tenant TEXT NOT NULL REFERENCES tenants(id), role TEXT NOT NULL, token_hash TEXT UNIQUE, subject TEXT UNIQUE);
 CREATE TABLE IF NOT EXISTS applications(tenant TEXT NOT NULL REFERENCES tenants(id), id TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(tenant,id));
+CREATE UNIQUE INDEX IF NOT EXISTS identities_tenant_id ON identities(tenant,id);
+CREATE TABLE IF NOT EXISTS application_grants(tenant TEXT NOT NULL, app TEXT NOT NULL, identity TEXT NOT NULL, PRIMARY KEY(tenant,app,identity), FOREIGN KEY(tenant,identity) REFERENCES identities(tenant,id), FOREIGN KEY(tenant,app) REFERENCES applications(tenant,id) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS documents(tenant TEXT NOT NULL, app TEXT NOT NULL, id TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY(tenant,app,id), UNIQUE(tenant,app,digest), FOREIGN KEY(tenant,app) REFERENCES applications(tenant,id));
 CREATE TABLE IF NOT EXISTS usage(tenant TEXT NOT NULL, day TEXT NOT NULL, reserved INTEGER NOT NULL DEFAULT 0, requests INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(tenant,day));
 CREATE TABLE IF NOT EXISTS request_windows(tenant TEXT NOT NULL, minute INTEGER NOT NULL, requests INTEGER NOT NULL, PRIMARY KEY(tenant,minute));
@@ -57,28 +61,61 @@ class PGConnection:
             sql = sql.replace("INSERT OR IGNORE INTO ", "INSERT INTO ", 1) + " ON CONFLICT DO NOTHING"
         return self.connection.execute(sql, values)
 
+class DatabaseBusy(Exception):
+    """Bounded database capacity or execution deadline reached."""
+
 class PostgresDatabase:
     def __init__(self, dsn):
         self.dsn = dsn
         import psycopg
+        from psycopg.rows import dict_row
+        from psycopg_pool import ConnectionPool
         self.integrity_error = psycopg.IntegrityError
+        self.max_size = int(os.getenv("DB_POOL_MAX", "8"))
+        self.timeout = float(os.getenv("DB_POOL_TIMEOUT", "2"))
+        if self.max_size < 1 or self.timeout <= 0:
+            raise ValueError("Invalid database pool settings")
+        self._lock = threading.Lock()
+        self._started = False
+        def configure(con):
+            flags=con.execute("SELECT rolsuper,rolbypassrls,rolcreaterole,rolcreatedb FROM pg_roles WHERE rolname=current_user").fetchone()
+            if any(flags.values()):
+                raise RuntimeError("Runtime database role must be least privilege")
+            con.commit()
+        self.pool=ConnectionPool(dsn,kwargs={"row_factory":dict_row,"connect_timeout":5},
+            min_size=0,max_size=self.max_size,timeout=self.timeout,max_waiting=32,
+            configure=configure,open=False)
+
+    def start(self):
+        with self._lock:
+            if not self._started:
+                self.pool.open()
+                self._started=True
+
+    def close(self):
+        if self._started:
+            self.pool.close()
 
     @contextmanager
     def connect(self, tenant=None, credential=None, subject=None):
-        import psycopg
-        from psycopg.rows import dict_row
-        with psycopg.connect(self.dsn, row_factory=dict_row, connect_timeout=5) as con:
-            flags=con.execute("SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user").fetchone()
-            if flags["rolsuper"] or flags["rolbypassrls"]:
-                raise RuntimeError("Runtime database role must not bypass RLS")
-            con.execute("SELECT set_config('app.tenant', %s, true), set_config('app.credential', %s, true), set_config('app.subject', %s, true)",(tenant or "",credential or "",subject or ""))
-            yield PGConnection(con)
+        from psycopg_pool import PoolTimeout, TooManyRequests
+        from psycopg.errors import QueryCanceled, LockNotAvailable
+        self.start()
+        try:
+            with self.pool.connection() as con:
+                # All identity context is transaction-local; a pooled connection cannot retain it.
+                con.execute("SELECT set_config('app.tenant', %s, true), set_config('app.credential', %s, true), set_config('app.subject', %s, true)",(tenant or "",credential or "",subject or ""))
+                con.execute("SET LOCAL statement_timeout = '5s'")
+                con.execute("SET LOCAL lock_timeout = '2s'")
+                yield PGConnection(con)
+        except (PoolTimeout, TooManyRequests, QueryCanceled, LockNotAvailable) as exc:
+            raise DatabaseBusy("Database temporarily busy") from exc
 
     @contextmanager
     def write(self,tenant=None):
         with self.connect(tenant) as con:
             if tenant:
-                # Serialize writes for an individual tenant, avoiding concurrent replay / budget races.
+                # Keep critical sections short; never hold while doing model calls/retrieval.
                 con.execute("SELECT id FROM tenants WHERE id=? FOR UPDATE",(tenant,))
             yield con
 
