@@ -1,0 +1,13 @@
+image:
+  repository: lsk-platform
+  tag: local
+  pullPolicy: IfNotPresent
+existingSecret: lsk-platform-secrets
+storage: 2Gi
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: "1"
+    memory: 512Mi

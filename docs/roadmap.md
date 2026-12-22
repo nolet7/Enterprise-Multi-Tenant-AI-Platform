@@ -10,8 +10,10 @@
 - [x] Five-case synthetic lexical retrieval smoke evaluation.
 - [ ] Embeddings, hybrid retrieval, reranking, PDF/CSV ingestion, asynchronous worker and evaluations.
 - [ ] Multi-provider routing, streaming, actual token billing and reconciliation, rate limiting and resilience.
-- [ ] LangGraph workflows, actual MCP servers, human approval integration, persistent checkpoints.
+- [x] Actual stdio MCP server and protocol smoke test (scoped retrieval and ticket proposal).
+- [ ] LangGraph workflows, production MCP transport and identity, persistent checkpoints.
 - [ ] React portal, scoped app-level roles, polished governance UI.
-- [ ] EKS Terraform, Helm, Argo CD, Vault, NetworkPolicies, backup/restore, load testing.
+- [x] Authored EKS development Terraform, single-replica Helm and manual-sync Argo CD references (not validated or deployed).
+- [ ] Production infrastructure validation, Vault, NetworkPolicies, backup/restore, load testing.
 - [ ] Prometheus alerting, Grafana dashboards, OTel traces, Langfuse and security scans.
 - [ ] End-to-end cloud deployment and independent security/performance assessment.
