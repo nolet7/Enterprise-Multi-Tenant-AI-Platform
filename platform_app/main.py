@@ -1,6 +1,11 @@
 import hashlib
+import json
+import base64
+import io
+import logging
 import sqlite3
 import jwt
+import httpx
 import os
 import secrets
 import time
@@ -11,10 +16,15 @@ from typing import Literal
 from fastapi import FastAPI, Depends, HTTPException, Header, Request
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
-from .db import Database
+from .db import open_database
 from .auth import OIDCVerifier
 from .provider import ModelProvider, ProviderError
-from .retrieval import retrieve
+from .retrieval import retrieve, chunks, Embedder, hybrid_search
+from .workflows import build_workflow
+from prometheus_client import CollectorRegistry, Counter, Histogram, generate_latest
+from opentelemetry import trace
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor, ConsoleSpanExporter
 
 def digest(value): return hashlib.sha256(value.encode()).hexdigest()
 def uid(): return uuid.uuid4().hex
@@ -39,39 +49,86 @@ class DocIn(BaseModel):
 class QueryIn(BaseModel):
     question: str = Field(min_length=1,max_length=2000)
     max_tokens: int = Field(default=512,ge=32,le=2048)
+    model: str = Field(default="local-evidence",max_length=100)
+class PolicyIn(BaseModel):
+    external_allowed: bool = False
+    allowed_models: list[str] = Field(default_factory=list,max_length=30)
+class UploadIn(BaseModel):
+    title: str = Field(min_length=1,max_length=200)
+    format: Literal["pdf","markdown","csv","text"]
+    content_base64: str = Field(min_length=1,max_length=500000)
+class WorkflowIn(BaseModel):
+    question: str = Field(min_length=1,max_length=2000)
+    ticket_title: str = Field(default="",max_length=200)
+    idempotency_key: str = Field(min_length=8,max_length=100)
+    model: str = Field(default="local-evidence",max_length=100)
 class ActionIn(BaseModel):
     title: str = Field(min_length=1,max_length=200)
     idempotency_key: str = Field(min_length=8,max_length=100)
 
 def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests_per_minute=None):
-    db = Database(path or os.getenv("DB_PATH","data/platform.db"))
+    db = open_database(path)
     bootstrap = bootstrap if bootstrap is not None else os.getenv("BOOTSTRAP_TOKEN","")
     provider = provider or ModelProvider()
     verifier = verifier or OIDCVerifier.from_env()
     rpm = requests_per_minute if requests_per_minute is not None else int(os.getenv("TENANT_REQUESTS_PER_MINUTE","60"))
     if rpm < 1: raise ValueError("TENANT_REQUESTS_PER_MINUTE must be positive")
-    app = FastAPI(title="LSK Enterprise AI Platform", version="0.1.0")
-    stats = {"requests":0,"errors":0}
+    app = FastAPI(title="LSK Enterprise AI Platform", version="1.0.0")
+    registry=CollectorRegistry()
+    counter=Counter("platform_http_requests_total","HTTP requests",["method","status"],registry=registry)
+    errors=Counter("platform_http_errors_total","HTTP 5xx errors",registry=registry)
+    latency=Histogram("platform_http_request_duration_seconds","HTTP request latency",["method"],registry=registry)
+    tracer_provider=TracerProvider()
+    if os.getenv("OTEL_CONSOLE_EXPORT")=="1":
+        tracer_provider.add_span_processor(BatchSpanProcessor(ConsoleSpanExporter()))
+    tracer=tracer_provider.get_tracer("lsk.platform")
+    logger=logging.getLogger("lsk.platform")
+    local_embedder=Embedder()
+    external_embedder=Embedder(os.getenv("EMBEDDING_BASE_URL",""),os.getenv("EMBEDDING_API_KEY",""),os.getenv("EMBEDDING_MODEL","external-embedding"))
+    is_pg=hasattr(db,"dsn")
+
+    def get_policy(con,p):
+        row=con.execute("SELECT external_allowed,allowed_models FROM tenant_policies WHERE tenant=?",(p["tenant"],)).fetchone()
+        return {"external_allowed":bool(row["external_allowed"]),"allowed_models":json.loads(row["allowed_models"])} if row else {"external_allowed":False,"allowed_models":[]}
+
+    def embedding_for(policy):
+        if external_embedder.url and policy["external_allowed"] and external_embedder.model in policy["allowed_models"]: return external_embedder
+        return local_embedder
+
     @app.middleware("http")
     async def observe(request: Request, call_next):
         request_id=uid()
-        stats["requests"]+=1
-        response=await call_next(request)
-        if response.status_code>=500: stats["errors"]+=1
-        response.headers["X-Request-ID"]=request_id
-        response.headers["Cache-Control"]="no-store"
-        response.headers["X-Content-Type-Options"]="nosniff"
-        return response
+        started=time.monotonic()
+        status=500
+        if int(request.headers.get("content-length","0") or 0)>600000:
+            from fastapi.responses import JSONResponse
+            return JSONResponse({"detail":"Request too large"},status_code=413)
+        with tracer.start_as_current_span("http.request") as span:
+            span.set_attribute("http.request.method",request.method)
+            try:
+                response=await call_next(request)
+                status=response.status_code
+                response.headers["X-Request-ID"]=request_id
+                response.headers["Cache-Control"]="no-store"
+                response.headers["X-Content-Type-Options"]="nosniff"
+                response.headers["Referrer-Policy"]="no-referrer"
+                return response
+            finally:
+                counter.labels(request.method,str(status)).inc()
+                latency.labels(request.method).observe(time.monotonic()-started)
+                if status>=500: errors.inc()
+                span.set_attribute("http.response.status_code",status)
+                logger.info("request_id=%s method=%s status=%s duration_ms=%d",request_id,request.method,status,int((time.monotonic()-started)*1000))
 
     def identity(authorization: str = Header(default="")):
         scheme, _, token=authorization.partition(" ")
         if scheme.lower()!="bearer" or not token: fail(401,"Bearer credential required")
-        with db.connect() as con:
+        with db.connect(credential=digest(token)) as con:
             row=con.execute("SELECT id,tenant,role FROM identities WHERE token_hash=?",(digest(token),)).fetchone()
         if not row and verifier and token.count(".")==2:
             try: subject=verifier.subject(token)
             except jwt.PyJWTError: fail(401,"Invalid OIDC credential")
-            with db.connect() as con:
+            with db.connect(subject=subject) as con:
                 row=con.execute("SELECT id,tenant,role FROM identities WHERE subject=?",(subject,)).fetchone()
         if not row: fail(401,"Invalid credential")
         return dict(row)
@@ -101,13 +158,13 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
 
     @app.get("/metrics",response_class=PlainTextResponse)
     def metrics():
-        return "# TYPE platform_http_requests_total counter\nplatform_http_requests_total "+str(stats["requests"])+"\n# TYPE platform_http_errors_total counter\nplatform_http_errors_total "+str(stats["errors"])+"\n"
+        return generate_latest(registry).decode()
 
     @app.post("/v1/tenants",status_code=201)
     def create_tenant(body:TenantIn, authorization:str=Header(default="")):
         if not bootstrap or not secrets.compare_digest(authorization,"Bearer "+bootstrap): fail(403,"Bootstrap authorization required")
         tenant=uid()
-        with db.write() as con:
+        with db.write(tenant) as con:
             con.execute("INSERT INTO tenants VALUES(?,?,?)",(tenant,body.name,body.daily_budget))
             result=new_identity(con,tenant,"tenant_admin")
             audit(con,{"tenant":tenant,"id":"bootstrap"},"tenant.created",tenant)
@@ -118,10 +175,10 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
         if not verifier: fail(503,"OIDC not configured")
         if not bootstrap or not secrets.compare_digest(authorization,"Bearer "+bootstrap): fail(403,"Bootstrap authorization required")
         ident=uid()
-        with db.write() as con:
+        with db.write(body.tenant_id) as con:
             if not con.execute("SELECT 1 FROM tenants WHERE id=?",(body.tenant_id,)).fetchone(): fail(404,"Tenant not found")
             try: con.execute("INSERT INTO identities(id,tenant,role,subject) VALUES(?,?,?,?)",(ident,body.tenant_id,body.role,body.subject))
-            except sqlite3.IntegrityError: fail(409,"OIDC subject already bound")
+            except (sqlite3.IntegrityError, getattr(db,"integrity_error",sqlite3.IntegrityError)): fail(409,"OIDC subject already bound")
             audit(con,{"tenant":body.tenant_id,"id":"bootstrap"},"oidc.bound",ident)
         return {"identity_id":ident,"role":body.role}
 
@@ -131,7 +188,7 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
     @app.post("/v1/identities",status_code=201)
     def add_identity(body:IdentityIn,p=Depends(identity)):
         require(p,"tenant_admin")
-        with db.write() as con:
+        with db.write(p["tenant"]) as con:
             result=new_identity(con,p["tenant"],body.role)
             audit(con,p,"identity.created",result["identity_id"])
         return result
@@ -140,7 +197,7 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
     def revoke(target:str,p=Depends(identity)):
         require(p,"tenant_admin")
         if target==p["id"]: fail(400,"Cannot revoke own credential")
-        with db.write() as con:
+        with db.write(p["tenant"]) as con:
             if not con.execute("UPDATE identities SET token_hash=NULL,subject=NULL WHERE tenant=? AND id=? AND (token_hash IS NOT NULL OR subject IS NOT NULL)",(p["tenant"],target)).rowcount: fail(404,"Identity not found")
             audit(con,p,"identity.revoked",target)
         return {"revoked":True}
@@ -149,38 +206,79 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
     def register(body:AppIn,p=Depends(identity)):
         require(p,"tenant_admin","developer")
         aid=uid()
-        with db.write() as con:
+        with db.write(p["tenant"]) as con:
             con.execute("INSERT INTO applications VALUES(?,?,?)",(p["tenant"],aid,body.name))
             audit(con,p,"application.created",aid)
         return {"id":aid,"name":body.name}
 
     @app.get("/v1/apps")
     def apps(p=Depends(identity)):
-        with db.connect() as con:
+        with db.connect(p["tenant"]) as con:
             return [dict(r) for r in con.execute("SELECT id,name FROM applications WHERE tenant=?",(p["tenant"],))]
+
+    @app.get("/v1/models")
+    def catalog(p=Depends(identity)):
+        with db.connect(p["tenant"]) as con: policy=get_policy(con,p)
+        return [r for r in provider.catalog() if not r["external"] or (policy["external_allowed"] and r["id"] in policy["allowed_models"])] if hasattr(provider,"catalog") else []
+
+    @app.put("/v1/tenants/{tenant}/policy")
+    def set_policy(tenant:str,body:PolicyIn,authorization:str=Header(default="")):
+        if not bootstrap or not secrets.compare_digest(authorization,"Bearer "+bootstrap): fail(403,"Platform policy administrator required")
+        permitted=set(getattr(provider,"routes",{}))|{external_embedder.model}
+        if not set(body.allowed_models)<=permitted: fail(400,"Unknown model")
+        with db.write(tenant) as con:
+            if not con.execute("SELECT 1 FROM tenants WHERE id=?",(tenant,)).fetchone(): fail(404,"Tenant not found")
+            con.execute("INSERT INTO tenant_policies(tenant,external_allowed,allowed_models) VALUES(?,?,?) ON CONFLICT(tenant) DO UPDATE SET external_allowed=excluded.external_allowed,allowed_models=excluded.allowed_models",(tenant,int(body.external_allowed),json.dumps(body.allowed_models)))
+            audit(con,{"tenant":tenant,"id":"bootstrap"},"policy.changed",tenant)
+        return body.model_dump()
 
     @app.post("/v1/apps/{aid}/documents",status_code=201)
     def ingest(aid:str,body:DocIn,p=Depends(identity)):
         require(p,"tenant_admin","developer")
         did=uid()
-        with db.write() as con:
+        with db.connect(p["tenant"]) as con:
+            app_exists(con,p,aid)
+            embedder=embedding_for(get_policy(con,p))
+        parts=list(chunks(body.text))
+        try: vectors=embedder.encode([part for _,part in parts])
+        except (ValueError,httpx.HTTPError,KeyError,TypeError): fail(503,"Embedding provider unavailable")
+        with db.write(p["tenant"]) as con:
             app_exists(con,p,aid)
             existing=con.execute("SELECT id FROM documents WHERE tenant=? AND app=? AND digest=?",(p["tenant"],aid,digest(body.text))).fetchone()
             if existing: return {"id":existing["id"],"duplicate":True}
             con.execute("INSERT INTO documents VALUES(?,?,?,?,?,?)",(p["tenant"],aid,did,body.title,body.text,digest(body.text)))
+            for (offset,part),vec in zip(parts,vectors):
+                con.execute("INSERT INTO document_chunks(tenant,app,doc,chunk_offset,text,embedding,model) VALUES(?,?,?,?,?,?,?)",(p["tenant"],aid,did,offset,part,json.dumps(vec),embedder.model))
             audit(con,p,"document.ingested",did)
         return {"id":did,"duplicate":False}
 
+    @app.post("/v1/apps/{aid}/upload",status_code=201)
+    def upload(aid:str,body:UploadIn,p=Depends(identity)):
+        require(p,"tenant_admin","developer")
+        with db.connect(p["tenant"]) as con: app_exists(con,p,aid)
+        try:
+            raw=base64.b64decode(body.content_base64,validate=True)
+            if body.format=="pdf":
+                from pypdf import PdfReader
+                reader=PdfReader(io.BytesIO(raw))
+                if len(reader.pages)>30: fail(400,"PDF exceeds 30-page limit")
+                text="\n".join(page.extract_text() or "" for page in reader.pages)
+            else: text=raw.decode("utf-8")
+        except HTTPException: raise
+        except Exception: fail(400,"Invalid document encoding or format")
+        if not text.strip() or len(text)>50000: fail(400,"Extracted text is empty or exceeds limit")
+        return ingest(aid,DocIn(title=body.title,text=text),p)
+
     @app.get("/v1/apps/{aid}/documents")
     def list_docs(aid:str,p=Depends(identity)):
-        with db.connect() as con:
+        with db.connect(p["tenant"]) as con:
             app_exists(con,p,aid)
             return [dict(r) for r in con.execute("SELECT id,title FROM documents WHERE tenant=? AND app=?",(p["tenant"],aid))]
 
     @app.delete("/v1/apps/{aid}/documents/{did}")
     def delete_doc(aid:str,did:str,p=Depends(identity)):
         require(p,"tenant_admin","developer")
-        with db.write() as con:
+        with db.write(p["tenant"]) as con:
             app_exists(con,p,aid)
             if not con.execute("DELETE FROM documents WHERE tenant=? AND app=? AND id=?",(p["tenant"],aid,did)).rowcount: fail(404,"Document not found")
             audit(con,p,"document.deleted",did)
@@ -189,36 +287,55 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
     @app.post("/v1/apps/{aid}/query")
     def query(aid:str,body:QueryIn,p=Depends(identity)):
         today=datetime.now(timezone.utc).date().isoformat()
-        with db.write() as con:
+        with db.connect(p["tenant"]) as con:
+            app_exists(con,p,aid)
+            policy=get_policy(con,p)
+            if body.model!="local-evidence" and (not policy["external_allowed"] or body.model not in policy["allowed_models"]): fail(403,"Model not permitted for tenant")
+            embedder=embedding_for(policy)
+        try: vector=embedder.encode([body.question])[0]
+        except (ValueError,httpx.HTTPError,KeyError,TypeError): fail(503,"Embedding provider unavailable")
+        with db.write(p["tenant"]) as con:
             app_exists(con,p,aid)
             minute=int(time.time())//60
             con.execute("INSERT OR IGNORE INTO request_windows VALUES(?,?,0)",(p["tenant"],minute))
             if not con.execute("UPDATE request_windows SET requests=requests+1 WHERE tenant=? AND minute=? AND requests<?",(p["tenant"],minute,rpm)).rowcount: fail(429,"Tenant inference rate exceeded")
             con.execute("DELETE FROM request_windows WHERE minute<?",(minute-60,))
-            evidence=retrieve(con.execute("SELECT id,title,body FROM documents WHERE tenant=? AND app=?",(p["tenant"],aid)),body.question)
+            evidence=hybrid_search(con,p["tenant"],aid,body.question,vector,embedder.model,is_pg)
+            if not evidence:
+                evidence=retrieve(con.execute("SELECT id,title,body FROM documents WHERE tenant=? AND app=?",(p["tenant"],aid)),body.question)
+
             # Conservative application quota units, not provider billed tokens.
             units=len(body.question.encode())+sum(len(e["text"].encode()) for e in evidence)+body.max_tokens
-            quota=con.execute("SELECT quota FROM tenants WHERE id=?",(p["tenant"],)).fetchone()[0]
+            quota=con.execute("SELECT quota FROM tenants WHERE id=?",(p["tenant"],)).fetchone()["quota"]
             con.execute("INSERT OR IGNORE INTO usage(tenant,day) VALUES(?,?)",(p["tenant"],today))
             if not con.execute("UPDATE usage SET reserved=reserved+?,requests=requests+1 WHERE tenant=? AND day=? AND reserved+?<=?",(units,p["tenant"],today,units,quota)).rowcount: fail(429,"Daily usage quota exceeded")
             audit(con,p,"query.reserved",aid)
         try:
-            answer=provider.answer(body.question,evidence,body.max_tokens)
+            if hasattr(provider,"complete"):
+                completion=provider.complete(body.model,body.question,evidence,body.max_tokens)
+                answer=completion.answer
+            else:
+                completion=None
+                answer=provider.answer(body.question,evidence,body.max_tokens)
         except ProviderError:
-            with db.write() as con: audit(con,p,"query.provider_failed",aid)
+            with db.write(p["tenant"]) as con: audit(con,p,"query.provider_failed",aid)
             fail(503,"Model provider unavailable")
-        with db.write() as con: audit(con,p,"query.completed",aid)
-        return {"answer":answer,"sources":evidence,"reserved_units":units,"provider":provider.model}
+        with db.write(p["tenant"]) as con:
+            audit(con,p,"query.completed",aid)
+            if completion:
+                con.execute("INSERT INTO provider_usage VALUES(?,?,?,?,?,1) ON CONFLICT(tenant,day,model) DO UPDATE SET input_tokens=provider_usage.input_tokens+excluded.input_tokens,output_tokens=provider_usage.output_tokens+excluded.output_tokens,calls=provider_usage.calls+1",(p["tenant"],today,completion.model,completion.input_tokens,completion.output_tokens))
+        return {"answer":answer,"sources":evidence,"reserved_units":units,"provider":completion.model if completion else provider.model}
+
 
     @app.get("/v1/usage")
     def usage(p=Depends(identity)):
-        with db.connect() as con:
-            return {"quota":con.execute("SELECT quota FROM tenants WHERE id=?",(p["tenant"],)).fetchone()[0],"days":[dict(r) for r in con.execute("SELECT day,reserved,requests FROM usage WHERE tenant=? ORDER BY day DESC LIMIT 30",(p["tenant"],))]}
+        with db.connect(p["tenant"]) as con:
+            return {"quota":con.execute("SELECT quota FROM tenants WHERE id=?",(p["tenant"],)).fetchone()["quota"],"days":[dict(r) for r in con.execute("SELECT day,reserved,requests FROM usage WHERE tenant=? ORDER BY day DESC LIMIT 30",(p["tenant"],))],"provider_usage":[dict(r) for r in con.execute("SELECT day,model,input_tokens,output_tokens,calls FROM provider_usage WHERE tenant=? ORDER BY day DESC LIMIT 100",(p["tenant"],))]}
 
     @app.post("/v1/apps/{aid}/actions",status_code=201)
     def request_action(aid:str,body:ActionIn,p=Depends(identity)):
         require(p,"tenant_admin","developer")
-        with db.write() as con:
+        with db.write(p["tenant"]) as con:
             app_exists(con,p,aid)
             old=con.execute("SELECT id,payload,requester,state FROM approvals WHERE tenant=? AND app=? AND idem=?",(p["tenant"],aid,body.idempotency_key)).fetchone()
             if old:
@@ -229,15 +346,48 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
             audit(con,p,"action.requested",rid)
         return {"id":rid,"state":"pending"}
 
+    @app.post("/v1/apps/{aid}/workflows",status_code=201)
+    def run_workflow(aid:str,body:WorkflowIn,p=Depends(identity)):
+        require(p,"tenant_admin","developer")
+        signature=digest(body.model_dump_json())
+        with db.write(p["tenant"]) as con:
+            app_exists(con,p,aid)
+            old=con.execute("SELECT id,requester,state,result FROM workflow_runs WHERE tenant=? AND app=? AND idempotency=?",(p["tenant"],aid,body.idempotency_key)).fetchone()
+            if old:
+                content=json.loads(old["result"])
+                if old["requester"]!=p["id"] or content.get("signature")!=signature: fail(409,"Conflicting workflow key")
+                return {"id":old["id"],"state":old["state"],"result":content.get("output")}
+            wid=uid()
+            con.execute("INSERT INTO workflow_runs VALUES(?,?,?,?,?,?,?)",(p["tenant"],aid,wid,p["id"],"running",json.dumps({"signature":signature}),body.idempotency_key))
+        graph=build_workflow(lambda question:query(aid,QueryIn(question=question,model=body.model),p),
+            lambda title:request_action(aid,ActionIn(title=title,idempotency_key="workflow-"+wid),p))
+        try:
+            output=graph.invoke({"question":body.question,"ticket_title":body.ticket_title},config={"recursion_limit":8})
+            state=output["status"]
+        except Exception:
+            with db.write(p["tenant"]) as con: con.execute("UPDATE workflow_runs SET state='failed' WHERE tenant=? AND id=?",(p["tenant"],wid))
+            raise
+        with db.write(p["tenant"]) as con:
+            con.execute("UPDATE workflow_runs SET state=?,result=? WHERE tenant=? AND id=?",(state,json.dumps({"signature":signature,"output":output}),p["tenant"],wid))
+            audit(con,p,"workflow."+state,wid)
+        return {"id":wid,"state":state,"result":output}
+
+    @app.get("/v1/workflows/{wid}")
+    def get_workflow(wid:str,p=Depends(identity)):
+        with db.connect(p["tenant"]) as con:
+            row=con.execute("SELECT id,state,result FROM workflow_runs WHERE tenant=? AND id=?",(p["tenant"],wid)).fetchone()
+            if not row: fail(404,"Workflow not found")
+            return {"id":row["id"],"state":row["state"],"result":json.loads(row["result"]).get("output")}
+
     @app.get("/v1/actions")
     def actions(p=Depends(identity)):
-        with db.connect() as con:
+        with db.connect(p["tenant"]) as con:
             return [dict(r) for r in con.execute("SELECT id,app,action,payload,state,requester,approver,expires FROM approvals WHERE tenant=?",(p["tenant"],))]
 
     @app.post("/v1/actions/{rid}/approve")
     def approve(rid:str,p=Depends(identity)):
         require(p,"tenant_admin")
-        with db.write() as con:
+        with db.write(p["tenant"]) as con:
             r=con.execute("SELECT * FROM approvals WHERE tenant=? AND id=?",(p["tenant"],rid)).fetchone()
             if not r: fail(404,"Action not found")
             if r["requester"]==p["id"]: fail(403,"Requester cannot approve own action")
@@ -252,7 +402,7 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
     @app.post("/v1/actions/{rid}/reject")
     def reject(rid:str,p=Depends(identity)):
         require(p,"tenant_admin")
-        with db.write() as con:
+        with db.write(p["tenant"]) as con:
             r=con.execute("SELECT state,requester,expires FROM approvals WHERE tenant=? AND id=?",(p["tenant"],rid)).fetchone()
             if not r: fail(404,"Action not found")
             if r["requester"]==p["id"]: fail(403,"Requester cannot review own action")
@@ -264,7 +414,7 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
     @app.get("/v1/audit")
     def events(p=Depends(identity)):
         require(p,"tenant_admin")
-        with db.connect() as con:
+        with db.connect(p["tenant"]) as con:
             return [dict(r) for r in con.execute("SELECT seq,actor,event,resource,ts FROM audit WHERE tenant=? ORDER BY seq DESC LIMIT 200",(p["tenant"],))]
     return app
 

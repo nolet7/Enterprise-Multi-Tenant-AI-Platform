@@ -22,3 +22,67 @@ def retrieve(rows, query, limit=4):
             if score:
                 scored.append({"document_id": row["id"], "title": row["title"], "offset": offset, "text": part, "score": round(score,5)})
     return sorted(scored, key=lambda c: (-c["score"], c["document_id"], c["offset"]))[:limit]
+
+# Local signed feature hashing is a reproducible, non-semantic embedding fallback.
+import hashlib
+import json
+import httpx
+
+DIMENSIONS = 384
+
+def local_vector(text):
+    vector = [0.0] * DIMENSIONS
+    for word, count in Counter(words(text)).items():
+        h = hashlib.blake2b(word.encode(), digest_size=8).digest()
+        index = int.from_bytes(h[:4],"big") % DIMENSIONS
+        vector[index] += (1 if h[4] & 1 else -1) * math.log1p(count)
+    norm=math.sqrt(sum(x*x for x in vector))
+    return [round(x/norm,7) for x in vector] if norm else vector
+
+class Embedder:
+    """Optional approved semantic embedding endpoint; local hash features otherwise."""
+    def __init__(self, url="", key="", model="hash-384", transport=None):
+        self.url=url.rstrip("/")
+        self.key=key
+        self.model=model if url else "hash-384"
+        self.transport=transport
+
+    def encode(self, texts):
+        if not self.url:
+            return [local_vector(t) for t in texts]
+        with httpx.Client(timeout=15, transport=self.transport, trust_env=False, follow_redirects=False) as c:
+            r=c.post(self.url+"/embeddings",headers={"Authorization":"Bearer "+self.key},json={"model":self.model,"input":texts,"dimensions":DIMENSIONS})
+            r.raise_for_status()
+            rows=sorted(r.json()["data"], key=lambda d:d["index"])
+            vectors=[row["embedding"] for row in rows]
+            if len(vectors)!=len(texts) or [row["index"] for row in rows]!=list(range(len(texts))) or any(len(v)!=DIMENSIONS or not all(isinstance(x,(int,float)) and math.isfinite(x) for x in v) for v in vectors):
+                raise ValueError("Invalid embedding response")
+            return vectors
+
+def hybrid_search(con, tenant, app, query, vector, model, postgres=False, limit=4):
+    q=Counter(words(query))
+    if postgres:
+        rows=con.execute("""SELECT c.doc AS document_id,d.title,c.chunk_offset,c.text,
+            1-(c.embedding <=> CAST(? AS vector)) AS similarity
+            FROM document_chunks c JOIN documents d ON (d.tenant,d.app,d.id)=(c.tenant,c.app,c.doc)
+            WHERE c.tenant=? AND c.app=? AND c.model=?
+            ORDER BY c.embedding <=> CAST(? AS vector) LIMIT 100""",(json.dumps(vector),tenant,app,model,json.dumps(vector))).fetchall()
+    else:
+        rows=[]
+        for r in con.execute("""SELECT c.doc AS document_id,d.title,c.chunk_offset,c.text,c.embedding
+            FROM document_chunks c JOIN documents d ON d.tenant=c.tenant AND d.app=c.app AND d.id=c.doc
+            WHERE c.tenant=? AND c.app=? AND c.model=?""",(tenant,app,model)):
+            r=dict(r); v=json.loads(r.pop("embedding"))
+            norm=math.sqrt(sum(a*a for a in v)*sum(a*a for a in vector))
+            r["similarity"]=sum(a*b for a,b in zip(v,vector))/norm if norm else 0
+            rows.append(r)
+    results=[]
+    for r in rows:
+        lexical=sum(min(Counter(words(r["text"]))[w],n) for w,n in q.items())
+        similarity=float(r["similarity"] or 0)
+        if not math.isfinite(similarity): similarity=0
+        # Reject random feature collisions in local mode; external semantic embeddings may match synonyms.
+        if not lexical and (model=="hash-384" or similarity<0.35): continue
+        score=0.55*min(1,lexical/max(1,sum(q.values())))+0.45*max(0,similarity)
+        results.append({"document_id":r["document_id"],"title":r["title"],"offset":r["chunk_offset"],"text":r["text"],"score":round(score,5)})
+    return sorted(results,key=lambda r:(-r["score"],r["document_id"],r["offset"]))[:limit]

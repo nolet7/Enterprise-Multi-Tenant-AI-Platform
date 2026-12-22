@@ -1,0 +1,74 @@
+# Local enterprise integration profile. Generate unique passwords and bootstrap token.
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: platform
+      POSTGRES_USER: platform_owner
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set owner password}
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U platform_owner -d platform"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    volumes:
+      - enterprise-pg:/var/lib/postgresql/data
+    networks: [database]
+  migrate:
+    build: .
+    command: ["python","scripts/migrate.py"]
+    environment:
+      MIGRATION_DATABASE_URL: postgresql://platform_owner:${POSTGRES_PASSWORD}@postgres:5432/platform
+      DATABASE_APP_ROLE: lsk_app
+      DATABASE_APP_PASSWORD: ${DATABASE_APP_PASSWORD:?Set runtime password}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [database]
+  platform:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://lsk_app:${DATABASE_APP_PASSWORD}@postgres:5432/platform
+      BOOTSTRAP_TOKEN: ${BOOTSTRAP_TOKEN:?Set bootstrap credential}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_AUDIENCE: ${OIDC_AUDIENCE:-}
+      OIDC_JWKS_URL: ${OIDC_JWKS_URL:-}
+      MODEL_ROUTES_JSON: ${MODEL_ROUTES_JSON:-}
+      MODEL_API_KEY: ${MODEL_API_KEY:-}
+      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-}
+      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    ports: ["127.0.0.1:8000:8000"]
+    networks: [database, frontend]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/readyz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/alerts.yml:/etc/prometheus/alerts.yml:ro
+    networks: [frontend]
+    ports: ["127.0.0.1:9090:9090"]
+  grafana:
+    image: grafana/grafana:12.1.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set Grafana password}
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    networks: [frontend]
+    ports: ["127.0.0.1:3000:3000"]
+networks:
+  database:
+    internal: true
+  frontend: {}
+volumes:
+  enterprise-pg:

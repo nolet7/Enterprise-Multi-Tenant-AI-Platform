@@ -1,0 +1,18 @@
+groups:
+  - name: platform
+    rules:
+      - alert: PlatformUnavailable
+        expr: up{job="platform"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations: {summary: "Platform scrape unavailable", runbook: "docs/runbook.md"}
+      - alert: PlatformErrorBudgetFastBurn
+        expr: (sum(rate(platform_http_requests_total{status=~"5.."}[5m])) / clamp_min(sum(rate(platform_http_requests_total[5m])), 0.001)) > 0.0144 and (sum(rate(platform_http_requests_total{status=~"5.."}[1h])) / clamp_min(sum(rate(platform_http_requests_total[1h])), 0.001)) > 0.0144
+        for: 2m
+        labels: {severity: critical}
+        annotations: {summary: "99.9% availability design target burn-rate breach"}
+      - alert: PlatformLatencyHigh
+        expr: histogram_quantile(0.95,sum by (le)(rate(platform_http_request_duration_seconds_bucket[5m]))) > 2
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "p95 request latency exceeds two seconds"}

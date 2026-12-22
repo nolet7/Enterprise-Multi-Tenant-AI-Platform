@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: Platform
+    folder: LSK
+    type: file
+    options:
+      path: /var/lib/grafana/dashboards

@@ -1,0 +1,93 @@
+
+CREATE EXTENSION IF NOT EXISTS vector;
+CREATE TABLE IF NOT EXISTS tenants(id TEXT PRIMARY KEY, name TEXT NOT NULL, quota INTEGER NOT NULL CHECK(quota>0));
+CREATE TABLE IF NOT EXISTS identities(id TEXT PRIMARY KEY, tenant TEXT NOT NULL REFERENCES tenants(id), role TEXT NOT NULL, token_hash TEXT UNIQUE, subject TEXT UNIQUE);
+CREATE TABLE IF NOT EXISTS applications(tenant TEXT NOT NULL REFERENCES tenants(id), id TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(tenant,id));
+CREATE TABLE IF NOT EXISTS documents(tenant TEXT NOT NULL, app TEXT NOT NULL, id TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY(tenant,app,id), UNIQUE(tenant,app,digest), FOREIGN KEY(tenant,app) REFERENCES applications(tenant,id));
+CREATE TABLE IF NOT EXISTS usage(tenant TEXT NOT NULL, day TEXT NOT NULL, reserved INTEGER NOT NULL DEFAULT 0, requests INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(tenant,day));
+CREATE TABLE IF NOT EXISTS request_windows(tenant TEXT NOT NULL, minute INTEGER NOT NULL, requests INTEGER NOT NULL, PRIMARY KEY(tenant,minute));
+CREATE TABLE IF NOT EXISTS approvals(tenant TEXT NOT NULL, app TEXT NOT NULL, id TEXT NOT NULL, requester TEXT NOT NULL, action TEXT NOT NULL, payload TEXT NOT NULL, state TEXT NOT NULL, expires INTEGER NOT NULL, approver TEXT, idem TEXT NOT NULL, PRIMARY KEY(tenant,id), UNIQUE(tenant,app,idem), FOREIGN KEY(tenant,app) REFERENCES applications(tenant,id));
+CREATE TABLE IF NOT EXISTS tickets(tenant TEXT NOT NULL, app TEXT NOT NULL, id TEXT NOT NULL, title TEXT NOT NULL, PRIMARY KEY(tenant,id), FOREIGN KEY(tenant,app) REFERENCES applications(tenant,id));
+CREATE TABLE IF NOT EXISTS document_chunks(tenant TEXT NOT NULL, app TEXT NOT NULL, doc TEXT NOT NULL, chunk_offset INTEGER NOT NULL, text TEXT NOT NULL, embedding vector(384) NOT NULL, model TEXT NOT NULL, PRIMARY KEY(tenant,app,doc,chunk_offset), FOREIGN KEY(tenant,app,doc) REFERENCES documents(tenant,app,id) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS tenant_policies(tenant TEXT PRIMARY KEY REFERENCES tenants(id), external_allowed INTEGER NOT NULL DEFAULT 0, allowed_models TEXT NOT NULL DEFAULT '[]');
+CREATE TABLE IF NOT EXISTS workflow_runs(tenant TEXT NOT NULL, app TEXT NOT NULL, id TEXT NOT NULL, requester TEXT NOT NULL, state TEXT NOT NULL, result TEXT NOT NULL, idempotency TEXT NOT NULL, PRIMARY KEY(tenant,id), UNIQUE(tenant,app,idempotency), FOREIGN KEY(tenant,app) REFERENCES applications(tenant,id));
+CREATE TABLE IF NOT EXISTS provider_usage(tenant TEXT NOT NULL, day TEXT NOT NULL, model TEXT NOT NULL, input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, calls INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(tenant,day,model));
+CREATE TABLE IF NOT EXISTS audit(seq BIGSERIAL PRIMARY KEY, tenant TEXT NOT NULL, actor TEXT NOT NULL, event TEXT NOT NULL, resource TEXT NOT NULL, ts TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP);
+
+CREATE INDEX IF NOT EXISTS chunks_scope ON document_chunks(tenant,app,model);
+CREATE INDEX IF NOT EXISTS chunks_vector ON document_chunks USING hnsw (embedding vector_cosine_ops);
+CREATE INDEX IF NOT EXISTS audit_scope ON audit(tenant,seq DESC);
+CREATE INDEX IF NOT EXISTS identity_token ON identities(token_hash);
+
+ALTER TABLE tenants ENABLE ROW LEVEL SECURITY;
+ALTER TABLE tenants FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_scope ON tenants;
+CREATE POLICY tenant_scope ON tenants USING (id = current_setting('app.tenant', true)) WITH CHECK (id = current_setting('app.tenant', true));
+
+ALTER TABLE identities ENABLE ROW LEVEL SECURITY;
+ALTER TABLE identities FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_scope ON identities;
+CREATE POLICY tenant_scope ON identities USING (tenant = current_setting('app.tenant', true)) WITH CHECK (tenant = current_setting('app.tenant', true));
+
+ALTER TABLE applications ENABLE ROW LEVEL SECURITY;
+ALTER TABLE applications FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_scope ON applications;
+CREATE POLICY tenant_scope ON applications USING (tenant = current_setting('app.tenant', true)) WITH CHECK (tenant = current_setting('app.tenant', true));
+
+ALTER TABLE documents ENABLE ROW LEVEL SECURITY;
+ALTER TABLE documents FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_scope ON documents;
+CREATE POLICY tenant_scope ON documents USING (tenant = current_setting('app.tenant', true)) WITH CHECK (tenant = current_setting('app.tenant', true));
+
+ALTER TABLE usage ENABLE ROW LEVEL SECURITY;
+ALTER TABLE usage FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_scope ON usage;
+CREATE POLICY tenant_scope ON usage USING (tenant = current_setting('app.tenant', true)) WITH CHECK (tenant = current_setting('app.tenant', true));
+
+ALTER TABLE request_windows ENABLE ROW LEVEL SECURITY;
+ALTER TABLE request_windows FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_scope ON request_windows;
+CREATE POLICY tenant_scope ON request_windows USING (tenant = current_setting('app.tenant', true)) WITH CHECK (tenant = current_setting('app.tenant', true));
+
+ALTER TABLE approvals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE approvals FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_scope ON approvals;
+CREATE POLICY tenant_scope ON approvals USING (tenant = current_setting('app.tenant', true)) WITH CHECK (tenant = current_setting('app.tenant', true));
+
+ALTER TABLE tickets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE tickets FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_scope ON tickets;
+CREATE POLICY tenant_scope ON tickets USING (tenant = current_setting('app.tenant', true)) WITH CHECK (tenant = current_setting('app.tenant', true));
+
+ALTER TABLE document_chunks ENABLE ROW LEVEL SECURITY;
+ALTER TABLE document_chunks FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_scope ON document_chunks;
+CREATE POLICY tenant_scope ON document_chunks USING (tenant = current_setting('app.tenant', true)) WITH CHECK (tenant = current_setting('app.tenant', true));
+
+ALTER TABLE tenant_policies ENABLE ROW LEVEL SECURITY;
+ALTER TABLE tenant_policies FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_scope ON tenant_policies;
+CREATE POLICY tenant_scope ON tenant_policies USING (tenant = current_setting('app.tenant', true)) WITH CHECK (tenant = current_setting('app.tenant', true));
+
+ALTER TABLE workflow_runs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE workflow_runs FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_scope ON workflow_runs;
+CREATE POLICY tenant_scope ON workflow_runs USING (tenant = current_setting('app.tenant', true)) WITH CHECK (tenant = current_setting('app.tenant', true));
+
+ALTER TABLE provider_usage ENABLE ROW LEVEL SECURITY;
+ALTER TABLE provider_usage FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_scope ON provider_usage;
+CREATE POLICY tenant_scope ON provider_usage USING (tenant = current_setting('app.tenant', true)) WITH CHECK (tenant = current_setting('app.tenant', true));
+
+ALTER TABLE audit ENABLE ROW LEVEL SECURITY;
+ALTER TABLE audit FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_scope ON audit;
+CREATE POLICY tenant_scope ON audit USING (tenant = current_setting('app.tenant', true)) WITH CHECK (tenant = current_setting('app.tenant', true));
+
+DROP POLICY IF EXISTS identity_auth ON identities;
+CREATE POLICY identity_auth ON identities FOR SELECT USING (
+  (token_hash IS NOT NULL AND token_hash = NULLIF(current_setting('app.credential', true),''))
+  OR (subject IS NOT NULL AND subject = NULLIF(current_setting('app.subject', true),''))
+);
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC;
