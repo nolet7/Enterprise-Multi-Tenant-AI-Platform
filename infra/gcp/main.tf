@@ -97,6 +97,7 @@ resource "google_container_cluster" "main" {
   location                 = var.region
   network                  = google_compute_network.main.id
   subnetwork               = google_compute_subnetwork.gke.id
+  node_locations           = var.node_zones
   remove_default_node_pool = true
   initial_node_count       = 1
   deletion_protection      = var.deletion_protection
@@ -132,9 +133,12 @@ resource "google_container_cluster" "main" {
   logging_config {
     enable_components = ["SYSTEM_COMPONENTS", "WORKLOADS"]
   }
+  # GKE creates a temporary default pool before removing it.
   node_config {
     service_account = google_service_account.node.email
     oauth_scopes    = ["https://www.googleapis.com/auth/cloud-platform"]
+    disk_type       = var.node_boot_disk_type
+    disk_size_gb    = 30
   }
   depends_on = [google_project_iam_member.node, google_artifact_registry_repository_iam_member.node]
 }
@@ -156,6 +160,7 @@ resource "google_container_node_pool" "cpu" {
     machine_type    = var.machine_type
     service_account = google_service_account.node.email
     oauth_scopes    = ["https://www.googleapis.com/auth/cloud-platform"]
+    disk_type       = var.node_boot_disk_type
     disk_size_gb    = 50
     image_type      = "COS_CONTAINERD"
     workload_metadata_config {

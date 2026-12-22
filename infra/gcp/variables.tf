@@ -54,3 +54,13 @@ variable "deletion_protection" {
   type        = bool
   default     = true
 }
+
+variable "node_boot_disk_type" {
+  description = "GKE boot disks for temporary and managed node pools (pd-standard for quota-constrained labs)."
+  type        = string
+  default     = "pd-balanced"
+  validation {
+    condition     = contains(["pd-standard", "pd-balanced", "pd-ssd"], var.node_boot_disk_type)
+    error_message = "Use pd-standard, pd-balanced, or pd-ssd."
+  }
+}

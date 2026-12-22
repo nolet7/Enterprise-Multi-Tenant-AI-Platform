@@ -7,3 +7,6 @@ node_zones = ["us-central1-a", "us-central1-b"]
 # db_ha = false
 # db_tier = "db-custom-1-3840"
 # max_nodes = 2
+
+# For projects with limited regional SSD quota; slower boot/image I/O:
+# node_boot_disk_type = "pd-standard"
