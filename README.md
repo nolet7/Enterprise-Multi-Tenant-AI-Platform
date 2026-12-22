@@ -49,3 +49,6 @@ python -m evaluation.run
 ```
 Set TEST_DATABASE_URL to a disposable migrated PostgreSQL database to enable real RLS integration tests. See [verification](docs/verification.md), [architecture](docs/architecture.md), [runbook](docs/runbook.md), [remaining readiness requirements](docs/roadmap.md).
 The optional [Terraform EKS/RDS foundation](infra/terraform/README.md), [Helm chart](deploy/helm/lsk-platform), [Argo CD manifest](deploy/argocd/application.yaml) require independent validation and cloud approval. No paid resources were created. CI includes database, protocol, dependency/security and manifest checks; remote status must be inspected in Actions.
+
+## Enterprise-scale hardening (v1.1)
+See [enterprise-scale review and capacity gates](docs/enterprise-scale-review.md) for connection pooling, bounded admission, indexed retrieval, app-level authorization, LangChain Core prompt templates, opt-in LangSmith metadata tracing, actual local load smoke results and remaining production gates.

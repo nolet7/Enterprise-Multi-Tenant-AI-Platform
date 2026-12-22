@@ -1,0 +1,13 @@
+{{- if .Values.postgres.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-scale
+data:
+  APP_ACCESS_MODE: {{ .Values.scale.appAccessMode | default "explicit" | quote }}
+  DB_POOL_MAX: {{ .Values.scale.dbPoolMax | default 8 | quote }}
+  DB_POOL_TIMEOUT: "2"
+  LANGSMITH_TRACING: "false"
+  MAX_ACTIVE_REQUESTS: {{ .Values.scale.maxActiveRequests | default 64 | quote }}
+  MODEL_MAX_CONCURRENT: {{ .Values.scale.modelMaxConcurrent | default 12 | quote }}
+{{- end }}

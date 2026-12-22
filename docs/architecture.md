@@ -29,3 +29,6 @@ Per-tenant write transactions serialize budget and approval mutations. Workflow 
 
 ## Operations
 The local Compose profile is inexpensive and single-instance. Enterprise Compose uses a private database network, distinct migration and application credentials and actual Prometheus/Grafana. Helm has a separate PostgreSQL mode; HPA and PDB require that mode and operational resource metrics. Kubernetes secrets must be supplied outside Git. EKS/RDS Terraform is opt-in and unprovisioned. External model costs are not inferred from token counts.
+
+## v1.1 update
+PostgreSQL uses a bounded transaction-safe connection pool. The full-corpus fallback is removed for PostgreSQL; ANN + indexed lexical retrieval uses bounded candidate sets. Local compatibility remains tenant-wide, but the PostgreSQL Helm profile enables explicit per-application grants. LangChain Core builds model prompts; optional LangSmith exports only opt-in operational metadata. See [scale review](enterprise-scale-review.md).

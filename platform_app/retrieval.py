@@ -62,11 +62,27 @@ class Embedder:
 def hybrid_search(con, tenant, app, query, vector, model, postgres=False, limit=4):
     q=Counter(words(query))
     if postgres:
+        # Independent bounded ANN and indexed lexical candidate sets. Tenant predicates apply
+        # to both; the RLS policy is an additional defense. Do not scan all document bodies.
+        encoded=json.dumps(vector)
+        con.execute("SET LOCAL hnsw.ef_search = 100")
         rows=con.execute("""SELECT c.doc AS document_id,d.title,c.chunk_offset,c.text,
             1-(c.embedding <=> CAST(? AS vector)) AS similarity
             FROM document_chunks c JOIN documents d ON (d.tenant,d.app,d.id)=(c.tenant,c.app,c.doc)
             WHERE c.tenant=? AND c.app=? AND c.model=?
-            ORDER BY c.embedding <=> CAST(? AS vector) LIMIT 100""",(json.dumps(vector),tenant,app,model,json.dumps(vector))).fetchall()
+            ORDER BY c.embedding <=> CAST(? AS vector) LIMIT 100""",
+            (encoded,tenant,app,model,encoded)).fetchall()
+        terms=" | ".join(list(q)[:40])
+        if terms:
+            lexical=con.execute("""SELECT c.doc AS document_id,d.title,c.chunk_offset,c.text,
+                1-(c.embedding <=> CAST(? AS vector)) AS similarity
+                FROM document_chunks c JOIN documents d ON (d.tenant,d.app,d.id)=(c.tenant,c.app,c.doc)
+                WHERE c.tenant=? AND c.app=? AND c.model=?
+                AND to_tsvector('simple',c.text) @@ to_tsquery('simple',?)
+                ORDER BY ts_rank_cd(to_tsvector('simple',c.text),to_tsquery('simple',?)) DESC,
+                c.doc,c.chunk_offset LIMIT 100""",(encoded,tenant,app,model,terms,terms)).fetchall()
+            rows=list({(r["document_id"],r["chunk_offset"]):r for r in [*rows,*lexical]}.values())
+
     else:
         rows=[]
         for r in con.execute("""SELECT c.doc AS document_id,d.title,c.chunk_offset,c.text,c.embedding
@@ -78,7 +94,8 @@ def hybrid_search(con, tenant, app, query, vector, model, postgres=False, limit=
             rows.append(r)
     results=[]
     for r in rows:
-        lexical=sum(min(Counter(words(r["text"]))[w],n) for w,n in q.items())
+        counts=Counter(words(r["text"]))
+        lexical=sum(min(counts[w],n) for w,n in q.items())
         similarity=float(r["similarity"] or 0)
         if not math.isfinite(similarity): similarity=0
         # Reject random feature collisions in local mode; external semantic embeddings may match synonyms.

@@ -15,9 +15,16 @@ kind: Deployment
 metadata:
   name: {{ .Release.Name }}
 spec:
+  {{- if not (and .Values.postgres.enabled .Values.autoscaling.enabled) }}
   replicas: {{ if .Values.postgres.enabled }}{{ .Values.replicaCount }}{{ else }}1{{ end }}
+  {{- end }}
   strategy:
     type: {{ if .Values.postgres.enabled }}RollingUpdate{{ else }}Recreate{{ end }}
+    {{- if .Values.postgres.enabled }}
+    rollingUpdate:
+      maxSurge: 25%
+      maxUnavailable: 0
+    {{- end }}
   selector:
     matchLabels:
       app.kubernetes.io/instance: {{ .Release.Name }}
@@ -25,7 +32,27 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/instance: {{ .Release.Name }}
+      {{- if .Values.postgres.enabled }}
+      annotations:
+        checksum/scale: {{ include (print $.Template.BasePath "/scale-config.yaml") . | sha256sum }}
+      {{- end }}
     spec:
+      terminationGracePeriodSeconds: 60
+      {{- if .Values.postgres.enabled }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ .Release.Name }}
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ .Release.Name }}
+      {{- end }}
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -39,6 +66,11 @@ spec:
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
             - containerPort: 8000
+          {{- if .Values.postgres.enabled }}
+          envFrom:
+            - configMapRef:
+                name: {{ .Release.Name }}-scale
+          {{- end }}
           env:
             - name: BOOTSTRAP_TOKEN
               valueFrom:

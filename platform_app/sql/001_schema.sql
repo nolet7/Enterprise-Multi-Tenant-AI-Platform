@@ -3,6 +3,13 @@ CREATE EXTENSION IF NOT EXISTS vector;
 CREATE TABLE IF NOT EXISTS tenants(id TEXT PRIMARY KEY, name TEXT NOT NULL, quota INTEGER NOT NULL CHECK(quota>0));
 CREATE TABLE IF NOT EXISTS identities(id TEXT PRIMARY KEY, tenant TEXT NOT NULL REFERENCES tenants(id), role TEXT NOT NULL, token_hash TEXT UNIQUE, subject TEXT UNIQUE);
 CREATE TABLE IF NOT EXISTS applications(tenant TEXT NOT NULL REFERENCES tenants(id), id TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(tenant,id));
+CREATE UNIQUE INDEX IF NOT EXISTS identities_tenant_id ON identities(tenant,id);
+CREATE TABLE IF NOT EXISTS application_grants(tenant TEXT NOT NULL, app TEXT NOT NULL, identity TEXT NOT NULL, PRIMARY KEY(tenant,app,identity), FOREIGN KEY(tenant,identity) REFERENCES identities(tenant,id), FOREIGN KEY(tenant,app) REFERENCES applications(tenant,id) ON DELETE CASCADE);
+CREATE INDEX IF NOT EXISTS grants_identity ON application_grants(tenant,identity,app);
+ALTER TABLE application_grants ENABLE ROW LEVEL SECURITY;
+ALTER TABLE application_grants FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_scope ON application_grants;
+CREATE POLICY tenant_scope ON application_grants USING (tenant=current_setting('app.tenant',true)) WITH CHECK (tenant=current_setting('app.tenant',true));
 CREATE TABLE IF NOT EXISTS documents(tenant TEXT NOT NULL, app TEXT NOT NULL, id TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY(tenant,app,id), UNIQUE(tenant,app,digest), FOREIGN KEY(tenant,app) REFERENCES applications(tenant,id));
 CREATE TABLE IF NOT EXISTS usage(tenant TEXT NOT NULL, day TEXT NOT NULL, reserved INTEGER NOT NULL DEFAULT 0, requests INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(tenant,day));
 CREATE TABLE IF NOT EXISTS request_windows(tenant TEXT NOT NULL, minute INTEGER NOT NULL, requests INTEGER NOT NULL, PRIMARY KEY(tenant,minute));
@@ -16,6 +23,7 @@ CREATE TABLE IF NOT EXISTS provider_usage(tenant TEXT NOT NULL, day TEXT NOT NUL
 CREATE TABLE IF NOT EXISTS audit(seq BIGSERIAL PRIMARY KEY, tenant TEXT NOT NULL, actor TEXT NOT NULL, event TEXT NOT NULL, resource TEXT NOT NULL, ts TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP);
 
 CREATE INDEX IF NOT EXISTS chunks_scope ON document_chunks(tenant,app,model);
+CREATE INDEX IF NOT EXISTS chunks_fts ON document_chunks USING GIN (to_tsvector('simple',text));
 CREATE INDEX IF NOT EXISTS chunks_vector ON document_chunks USING hnsw (embedding vector_cosine_ops);
 CREATE INDEX IF NOT EXISTS audit_scope ON audit(tenant,seq DESC);
 CREATE INDEX IF NOT EXISTS identity_token ON identities(token_hash);

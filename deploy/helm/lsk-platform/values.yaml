@@ -25,3 +25,9 @@ networkPolicy:
   # Explicit approved namespace/pod egress selectors. Empty means deny all.
   egress: []
   ingress: []
+
+scale:
+  appAccessMode: explicit
+  dbPoolMax: 8
+  maxActiveRequests: 64
+  modelMaxConcurrent: 12
