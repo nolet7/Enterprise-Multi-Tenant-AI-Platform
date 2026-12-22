@@ -1,0 +1,15 @@
+{
+  "documents": [
+    {"id":"travel","title":"Travel policy","body":"Travel reimbursement claims must be submitted within thirty days."},
+    {"id":"parking","title":"Parking policy","body":"Office parking is free for employees who register their vehicle."},
+    {"id":"leave","title":"Leave policy","body":"Vacation requests require manager approval."},
+    {"id":"equipment","title":"Equipment policy","body":"Laptop replacements are available after four years."}
+  ],
+  "queries": [
+    {"question":"travel reimbursement deadline","expected":"travel"},
+    {"question":"office parking vehicle registration","expected":"parking"},
+    {"question":"vacation approval","expected":"leave"},
+    {"question":"laptop replacement","expected":"equipment"},
+    {"question":"astronomy telescope","expected":null}
+  ]
+}

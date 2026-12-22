@@ -5,6 +5,10 @@ services:
       BOOTSTRAP_TOKEN: ${BOOTSTRAP_TOKEN:?Set a strong random token in .env}
       MODEL_BASE_URL: ${MODEL_BASE_URL:-}
       MODEL_API_KEY: ${MODEL_API_KEY:-}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_AUDIENCE: ${OIDC_AUDIENCE:-}
+      OIDC_JWKS_URL: ${OIDC_JWKS_URL:-}
+      TENANT_REQUESTS_PER_MINUTE: ${TENANT_REQUESTS_PER_MINUTE:-60}
       MODEL_NAME: ${MODEL_NAME:-local-evidence}
     ports:
       - "127.0.0.1:8000:8000"

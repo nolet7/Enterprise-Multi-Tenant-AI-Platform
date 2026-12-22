@@ -40,18 +40,21 @@ Docker alternative: copy .env.example to .env, fill BOOTSTRAP_TOKEN, then run `d
 - Browser portal backed by the real API, not fabricated charts.
 - CI workflow and single-replica Kubernetes development manifest (not deployed or validated against a cluster).
 
+## Optional OIDC
+Set OIDC_ISSUER, OIDC_AUDIENCE and OIDC_JWKS_URL for a trusted RS256 issuer with HTTPS JWKS. Use the bootstrap credential to POST tenant_id, subject and role to /v1/oidc-bindings. Tenant memberships are stored server-side; client JWT tenant claims are ignored. This is a single-issuer configuration; live identity-provider integration remains to be validated. Tenant inference is throttled by TENANT_REQUESTS_PER_MINUTE (default 60).
+
 ## Verification
 ```bash
 python -m unittest discover -s tests -v
 ```
-11 automated API tests passed locally on Python 3.12. These cover auth, tenant scope, retrieval and deletion, roles, idempotent approval, quota, revocation, audit, endpoints and provider failure. No GPU, external paid API, Docker build or live cluster was needed for these tests.
+14 automated API tests passed locally on Python 3.12. These cover auth, tenant scope, retrieval and deletion, roles, idempotent approval, quota, revocation, audit, endpoints and provider failure. No GPU, external paid API, Docker build or live cluster was needed for these tests. The HTTP demo also passed. Run `python -m evaluation.run` for the five-case synthetic retrieval smoke dataset (not a production quality benchmark).
 
 ## Architecture and future delivery
 - [Current architecture and threat model](docs/architecture.md)
 - [Feature backlog and implementation status](docs/roadmap.md)
 - [Development operational runbook](docs/runbook.md)
 
-The initial implementation intentionally favors a modular, single-instance SQLite service and opaque credentials. It does **not** yet implement Keycloak/OIDC, PostgreSQL RLS, vector embeddings, LangGraph/MCP, Terraform EKS, Helm/Argo CD, real provider billing, or production HA. The Kubernetes YAML is an unverified development profile requiring a built image and secret. See roadmap before claiming capabilities.
+The initial implementation intentionally favors a modular, single-instance SQLite service and opaque credentials. It includes optional OIDC token verification (mock signing keys tested, live Keycloak not verified). It does **not** yet implement PostgreSQL RLS, vector embeddings, LangGraph/MCP, Terraform EKS, Helm/Argo CD, real provider billing, or production HA. The Kubernetes YAML is an unverified development profile requiring a built image and secret. See roadmap before claiming capabilities.
 
 ## License
 No license has been selected by the repository owner.

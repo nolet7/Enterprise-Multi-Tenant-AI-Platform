@@ -8,7 +8,7 @@
 <section><h2>Knowledge collection</h2><label for="title">Document title</label><input id="title"><label for="doc">Document text</label><textarea id="doc"></textarea><button onclick="ingest()">Ingest</button><button class="secondary" onclick="showDocs()">List documents</button><pre id="docs"></pre></section>
 <section><h2>Grounded query</h2><label for="question">Question</label><textarea id="question"></textarea><button onclick="question()">Ask</button><pre id="answer"></pre></section>
 <section><h2>Agent action request</h2><label for="ticket">Synthetic ticket title</label><input id="ticket"><label for="idem">Idempotency key</label><input id="idem" placeholder="Unique request key"><button onclick="requestAction()">Request approval</button><pre id="action"></pre></section>
-<section><h2>Approval queue</h2><button onclick="show('/v1/actions','queue')">List actions</button><label for="rid">Action ID</label><input id="rid"><button onclick="approve()">Approve and execute</button><pre id="queue"></pre><small>Only a different tenant administrator can approve a pending request.</small></section></div></main>
+<section><h2>Approval queue</h2><button onclick="show('/v1/actions','queue')">List actions</button><label for="rid">Action ID</label><input id="rid"><button onclick="approve()">Approve and execute</button><button class="secondary" onclick="reject()">Reject</button><pre id="queue"></pre><small>Only a different tenant administrator can approve a pending request.</small></section></div></main>
 <script>
 let token=''; const el=id=>document.getElementById(id), val=id=>el(id).value;
 const render=(id,data)=>el(id).textContent=typeof data==='string'?data:JSON.stringify(data,null,2);
@@ -25,5 +25,6 @@ function showDocs(){run(async()=>render('docs',await api(path()+'/documents')))}
 function ingest(){run(async()=>{render('docs',await api(path()+'/documents','POST',{title:val('title'),text:val('doc')}));el('doc').value=''})}
 function question(){run(async()=>render('answer',await api(path()+'/query','POST',{question:val('question')})))}
 function requestAction(){run(async()=>render('action',await api(path()+'/actions','POST',{title:val('ticket'),idempotency_key:val('idem')})))}
+function reject(){run(async()=>render('queue',await api('/v1/actions/'+encodeURIComponent(val('rid'))+'/reject','POST')))}
 function approve(){run(async()=>render('queue',await api('/v1/actions/'+encodeURIComponent(val('rid'))+'/approve','POST')))}
 </script></html>

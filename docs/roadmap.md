@@ -5,7 +5,9 @@
 - [x] Transactional daily quota, audit events and synthetic two-person approval workflow.
 - [x] Functional basic developer portal, Docker/Compose and local API demo.
 - [x] Automated API regression tests and CI definition.
-- [ ] OIDC, enterprise RBAC and PostgreSQL RLS.
+- [x] Optional OIDC verifier and server-side subject bindings; signing-key tests, tenant request throttling, explicit rejection.
+- [ ] Live Keycloak integration, enterprise RBAC and PostgreSQL RLS.
+- [x] Five-case synthetic lexical retrieval smoke evaluation.
 - [ ] Embeddings, hybrid retrieval, reranking, PDF/CSV ingestion, asynchronous worker and evaluations.
 - [ ] Multi-provider routing, streaming, actual token billing and reconciliation, rate limiting and resilience.
 - [ ] LangGraph workflows, actual MCP servers, human approval integration, persistent checkpoints.

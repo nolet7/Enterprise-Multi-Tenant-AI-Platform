@@ -4,7 +4,7 @@
 ```mermaid
 flowchart TD
   UI[Developer portal / API client] --> API[FastAPI control and data plane]
-  API --> Auth[Opaque token verification and RBAC]
+  API --> Auth[Opaque token or OIDC verification and RBAC]
   API --> DB[(SQLite: tenant-scoped state)]
   API --> R[Lexical retrieval]
   R --> DB
@@ -18,7 +18,7 @@ A modular monolith gives the first vertical slice a single transactional boundar
 
 ## Planned enterprise deployment
 - PostgreSQL and pgvector with row-level policies, migration tooling and service identities.
-- Keycloak OIDC, verified issuer/audience and group-to-tenant mapping.
+- Live Keycloak integration and group-to-tenant mapping (OIDC signature, issuer and audience checks already implemented against configured issuer/JWKS).
 - Separate durable ingestion workers, application gateway, and agent runtime using LangGraph and MCP.
 - Per-tenant provider policies, tokenizer-based cost reconciliation, rate limits and cancellation.
 - Terraform-managed EKS and private dependencies; Helm and Argo CD, network policy, TLS and managed secrets.
@@ -28,4 +28,4 @@ A modular monolith gives the first vertical slice a single transactional boundar
 Assets: document contents, tokens, tenant metadata, action payloads, usage and audit evidence.
 Trust boundary: caller -> authenticated gateway -> scoped database -> optionally trusted model service.
 Controls: high-entropy tokens hashed at rest, tenant-scoped queries, deny-by-role, immutable approval parameters, expiry, idempotency, bounded input lengths, conservative quota reservation, parameterized SQL.
-Residual risks: SQLite has no database-native row security, shared tenant-wide viewer permissions, token expiry not implemented, no per-minute rate limits, no PII redaction, no tamper-evident audit, no TLS in local mode, no external provider DLP. Not suitable for sensitive real data. Production requires independent security assessment.
+Residual risks: SQLite has no database-native row security, shared tenant-wide viewer permissions, token expiry not implemented, no PII redaction, no tamper-evident audit, no TLS in local mode, no external provider DLP. Not suitable for sensitive real data. Production requires independent security assessment.

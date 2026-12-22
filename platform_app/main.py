@@ -1,4 +1,6 @@
 import hashlib
+import sqlite3
+import jwt
 import os
 import secrets
 import time
@@ -10,6 +12,7 @@ from fastapi import FastAPI, Depends, HTTPException, Header, Request
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from .db import Database
+from .auth import OIDCVerifier
 from .provider import ModelProvider, ProviderError
 from .retrieval import retrieve
 
@@ -24,6 +27,10 @@ class TenantIn(BaseModel):
     daily_budget: int = Field(default=50000,ge=1,le=100000000)
 class IdentityIn(BaseModel):
     role: Literal["tenant_admin","developer","viewer"]
+class OIDCBinding(BaseModel):
+    tenant_id: str = Field(min_length=1,max_length=64)
+    subject: str = Field(min_length=1,max_length=255)
+    role: Literal["tenant_admin","developer","viewer"]
 class AppIn(BaseModel):
     name: str = Field(min_length=1,max_length=100)
 class DocIn(BaseModel):
@@ -36,10 +43,13 @@ class ActionIn(BaseModel):
     title: str = Field(min_length=1,max_length=200)
     idempotency_key: str = Field(min_length=8,max_length=100)
 
-def create_app(path=None, bootstrap=None, provider=None):
+def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests_per_minute=None):
     db = Database(path or os.getenv("DB_PATH","data/platform.db"))
     bootstrap = bootstrap if bootstrap is not None else os.getenv("BOOTSTRAP_TOKEN","")
     provider = provider or ModelProvider()
+    verifier = verifier or OIDCVerifier.from_env()
+    rpm = requests_per_minute if requests_per_minute is not None else int(os.getenv("TENANT_REQUESTS_PER_MINUTE","60"))
+    if rpm < 1: raise ValueError("TENANT_REQUESTS_PER_MINUTE must be positive")
     app = FastAPI(title="LSK Enterprise AI Platform", version="0.1.0")
     stats = {"requests":0,"errors":0}
     @app.middleware("http")
@@ -58,6 +68,11 @@ def create_app(path=None, bootstrap=None, provider=None):
         if scheme.lower()!="bearer" or not token: fail(401,"Bearer credential required")
         with db.connect() as con:
             row=con.execute("SELECT id,tenant,role FROM identities WHERE token_hash=?",(digest(token),)).fetchone()
+        if not row and verifier and token.count(".")==2:
+            try: subject=verifier.subject(token)
+            except jwt.PyJWTError: fail(401,"Invalid OIDC credential")
+            with db.connect() as con:
+                row=con.execute("SELECT id,tenant,role FROM identities WHERE subject=?",(subject,)).fetchone()
         if not row: fail(401,"Invalid credential")
         return dict(row)
 
@@ -98,6 +113,18 @@ def create_app(path=None, bootstrap=None, provider=None):
             audit(con,{"tenant":tenant,"id":"bootstrap"},"tenant.created",tenant)
         return result
 
+    @app.post("/v1/oidc-bindings",status_code=201)
+    def bind_oidc(body:OIDCBinding,authorization:str=Header(default="")):
+        if not verifier: fail(503,"OIDC not configured")
+        if not bootstrap or not secrets.compare_digest(authorization,"Bearer "+bootstrap): fail(403,"Bootstrap authorization required")
+        ident=uid()
+        with db.write() as con:
+            if not con.execute("SELECT 1 FROM tenants WHERE id=?",(body.tenant_id,)).fetchone(): fail(404,"Tenant not found")
+            try: con.execute("INSERT INTO identities(id,tenant,role,subject) VALUES(?,?,?,?)",(ident,body.tenant_id,body.role,body.subject))
+            except sqlite3.IntegrityError: fail(409,"OIDC subject already bound")
+            audit(con,{"tenant":body.tenant_id,"id":"bootstrap"},"oidc.bound",ident)
+        return {"identity_id":ident,"role":body.role}
+
     @app.get("/v1/me")
     def me(p=Depends(identity)): return p
 
@@ -114,7 +141,7 @@ def create_app(path=None, bootstrap=None, provider=None):
         require(p,"tenant_admin")
         if target==p["id"]: fail(400,"Cannot revoke own credential")
         with db.write() as con:
-            if not con.execute("UPDATE identities SET token_hash=NULL WHERE tenant=? AND id=? AND token_hash IS NOT NULL",(p["tenant"],target)).rowcount: fail(404,"Identity not found")
+            if not con.execute("UPDATE identities SET token_hash=NULL,subject=NULL WHERE tenant=? AND id=? AND (token_hash IS NOT NULL OR subject IS NOT NULL)",(p["tenant"],target)).rowcount: fail(404,"Identity not found")
             audit(con,p,"identity.revoked",target)
         return {"revoked":True}
 
@@ -164,6 +191,10 @@ def create_app(path=None, bootstrap=None, provider=None):
         today=datetime.now(timezone.utc).date().isoformat()
         with db.write() as con:
             app_exists(con,p,aid)
+            minute=int(time.time())//60
+            con.execute("INSERT OR IGNORE INTO request_windows VALUES(?,?,0)",(p["tenant"],minute))
+            if not con.execute("UPDATE request_windows SET requests=requests+1 WHERE tenant=? AND minute=? AND requests<?",(p["tenant"],minute,rpm)).rowcount: fail(429,"Tenant inference rate exceeded")
+            con.execute("DELETE FROM request_windows WHERE minute<?",(minute-60,))
             evidence=retrieve(con.execute("SELECT id,title,body FROM documents WHERE tenant=? AND app=?",(p["tenant"],aid)),body.question)
             # Conservative application quota units, not provider billed tokens.
             units=len(body.question.encode())+sum(len(e["text"].encode()) for e in evidence)+body.max_tokens
@@ -217,6 +248,18 @@ def create_app(path=None, bootstrap=None, provider=None):
             con.execute("UPDATE approvals SET state='executed',approver=? WHERE tenant=? AND id=?",(p["id"],p["tenant"],rid))
             audit(con,p,"action.approved_and_executed",rid)
         return {"id":rid,"state":"executed","ticket_id":rid}
+
+    @app.post("/v1/actions/{rid}/reject")
+    def reject(rid:str,p=Depends(identity)):
+        require(p,"tenant_admin")
+        with db.write() as con:
+            r=con.execute("SELECT state,requester,expires FROM approvals WHERE tenant=? AND id=?",(p["tenant"],rid)).fetchone()
+            if not r: fail(404,"Action not found")
+            if r["requester"]==p["id"]: fail(403,"Requester cannot review own action")
+            if r["state"]!="pending" or r["expires"]<time.time(): fail(409,"Action expired or not pending")
+            con.execute("UPDATE approvals SET state='rejected',approver=? WHERE tenant=? AND id=?",(p["id"],p["tenant"],rid))
+            audit(con,p,"action.rejected",rid)
+        return {"id":rid,"state":"rejected"}
 
     @app.get("/v1/audit")
     def events(p=Depends(identity)):
