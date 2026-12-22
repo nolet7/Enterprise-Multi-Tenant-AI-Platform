@@ -30,6 +30,8 @@ services:
     environment:
       DATABASE_URL: postgresql://lsk_app:${DATABASE_APP_PASSWORD}@postgres:5432/platform
       BOOTSTRAP_TOKEN: ${BOOTSTRAP_TOKEN:?Set bootstrap credential}
+      FINOPS_ENFORCE: "1"
+      FINOPS_RATE_CARDS_JSON: ${FINOPS_RATE_CARDS_JSON:-}
       APP_ACCESS_MODE: ${APP_ACCESS_MODE:-explicit}
       DB_POOL_MAX: ${DB_POOL_MAX:-8}
       DB_POOL_TIMEOUT: ${DB_POOL_TIMEOUT:-2}

@@ -21,6 +21,7 @@ class Completion:
     model: str
     input_tokens: int = 0
     output_tokens: int = 0
+    usage_reported: bool = False
 
 class ModelProvider:
     def __init__(self, transport=None, bedrock_client=None):
@@ -76,12 +77,12 @@ class ModelProvider:
                     client=boto3.client("bedrock-runtime",region_name=cfg["region"],config=Config(connect_timeout=5,read_timeout=20,retries={"total_max_attempts":1}))
                 response=client.converse(modelId=cfg["model"],system=[{"text":instructions}],messages=[{"role":"user","content":[{"text":prompt}]}],inferenceConfig={"maxTokens":max_tokens})
                 answer="".join(b.get("text","") for b in response["output"]["message"]["content"])
-                usage=response.get("usage",{}); it=usage.get("inputTokens",0); ot=usage.get("outputTokens",0)
+                usage=response.get("usage",{}); reported="inputTokens" in usage and "outputTokens" in usage; it=usage.get("inputTokens",0); ot=usage.get("outputTokens",0)
             else:
                 with httpx.Client(timeout=20,transport=self.transport,follow_redirects=False,trust_env=False) as client:
                     r=client.post(cfg["url"].rstrip("/")+"/chat/completions",headers={"Authorization":"Bearer "+os.getenv(cfg.get("key_env","MODEL_API_KEY"),"")},json={"model":cfg["model"],"max_tokens":max_tokens,"messages":[{"role":"system","content":instructions},{"role":"user","content":prompt}]})
                     r.raise_for_status(); response=r.json()
-                answer=response["choices"][0]["message"]["content"]; usage=response.get("usage",{}); it=usage.get("prompt_tokens",0); ot=usage.get("completion_tokens",0)
+                answer=response["choices"][0]["message"]["content"]; usage=response.get("usage",{}); reported="prompt_tokens" in usage and "completion_tokens" in usage; it=usage.get("prompt_tokens",0); ot=usage.get("completion_tokens",0)
             if not isinstance(answer,str) or not answer or not all(isinstance(n,int) and n>=0 for n in (it,ot)): raise ValueError("Invalid model response")
         except Exception as exc:
             with self.lock:
@@ -89,4 +90,4 @@ class ModelProvider:
                 self.failures[route]=(n,time.monotonic()+30 if n>=3 else 0)
             raise ProviderError("Model provider unavailable") from exc
         with self.lock: self.failures.pop(route,None)
-        return Completion(answer,route,it,ot)
+        return Completion(answer,route,it,ot,reported)

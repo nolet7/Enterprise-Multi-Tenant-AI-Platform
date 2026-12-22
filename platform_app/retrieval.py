@@ -48,16 +48,21 @@ class Embedder:
         self.transport=transport
 
     def encode(self, texts):
+        return self.encode_with_usage(texts)[0]
+
+    def encode_with_usage(self, texts):
         if not self.url:
-            return [local_vector(t) for t in texts]
+            return [local_vector(t) for t in texts],None
         with httpx.Client(timeout=15, transport=self.transport, trust_env=False, follow_redirects=False) as c:
             r=c.post(self.url+"/embeddings",headers={"Authorization":"Bearer "+self.key},json={"model":self.model,"input":texts,"dimensions":DIMENSIONS})
             r.raise_for_status()
-            rows=sorted(r.json()["data"], key=lambda d:d["index"])
+            response=r.json()
+            rows=sorted(response["data"], key=lambda d:d["index"])
             vectors=[row["embedding"] for row in rows]
             if len(vectors)!=len(texts) or [row["index"] for row in rows]!=list(range(len(texts))) or any(len(v)!=DIMENSIONS or not all(isinstance(x,(int,float)) and math.isfinite(x) for x in v) for v in vectors):
                 raise ValueError("Invalid embedding response")
-            return vectors
+            tokens=response.get("usage",{}).get("prompt_tokens",response.get("usage",{}).get("total_tokens"))
+            return vectors,tokens if type(tokens) is int and tokens>=0 else None
 
 def hybrid_search(con, tenant, app, query, vector, model, postgres=False, limit=4):
     q=Counter(words(query))

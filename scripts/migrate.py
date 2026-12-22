@@ -15,6 +15,7 @@ def main():
         con.execute(sql.SQL("GRANT USAGE ON SCHEMA public TO {}").format(sql.Identifier(role)))
         con.execute(sql.SQL("GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO {}").format(sql.Identifier(role)))
         con.execute(sql.SQL("REVOKE UPDATE,DELETE ON audit FROM {}").format(sql.Identifier(role)))
+        con.execute(sql.SQL("REVOKE DELETE ON cost_events,cost_periods,cost_model_periods FROM {}").format(sql.Identifier(role)))
         con.execute(sql.SQL("GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO {}").format(sql.Identifier(role)))
     print("Migration and least-privilege application grant complete.")
 if __name__=="__main__": main()

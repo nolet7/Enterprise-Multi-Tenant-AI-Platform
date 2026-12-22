@@ -1,0 +1,121 @@
+{
+  "title": "AI FinOps (operational estimates)",
+  "uid": "lsk-ai-finops",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Estimated AI spend (rolling 24h)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "platform-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by(operation)(increase(platform_finops_estimated_usd_total[24h]))",
+          "legendFormat": "{{operation}}{{outcome}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Estimated spend / hour",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "platform-prom"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by(operation)(rate(platform_finops_estimated_usd_total[5m])) * 3600",
+          "legendFormat": "{{operation}}{{outcome}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Budget warnings & denials",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "platform-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by(outcome)(increase(platform_finops_events_total{outcome=~\"budget_warning|budget_denied\"}[15m]))",
+          "legendFormat": "{{operation}}{{outcome}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Uncertain charges & configuration",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "platform-prom"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by(outcome)(increase(platform_finops_events_total{outcome=~\"unknown|unpriced|reservation_exceeded|configuration_denied\"}[15m]))",
+          "legendFormat": "{{operation}}{{outcome}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      }
+    }
+  ]
+}

@@ -43,6 +43,7 @@ managedPrometheus:
 extraEnvFrom: []
 
 scale:
+  rateCards: {}
   appAccessMode: explicit
   dbPoolMax: 8
   maxActiveRequests: 64

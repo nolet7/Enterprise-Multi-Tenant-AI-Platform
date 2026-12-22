@@ -16,3 +16,15 @@ groups:
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "p95 request latency exceeds two seconds"}
+      - alert: FinOpsBudgetDenied
+        expr: sum(increase(platform_finops_events_total{outcome=~"budget_denied"}[15m])) > 0
+        labels: {severity: warning}
+        annotations: {summary: "FinOpsBudgetDenied; inspect tenant ledger", runbook: "docs/finops.md"}
+      - alert: FinOpsBudgetWarning
+        expr: sum(increase(platform_finops_events_total{outcome=~"budget_warning"}[15m])) > 0
+        labels: {severity: warning}
+        annotations: {summary: "FinOpsBudgetWarning; inspect tenant ledger", runbook: "docs/finops.md"}
+      - alert: FinOpsUncertainCharge
+        expr: sum(increase(platform_finops_events_total{outcome=~"unknown|unpriced|reservation_exceeded|configuration_denied"}[15m])) > 0
+        labels: {severity: critical}
+        annotations: {summary: "FinOpsUncertainCharge; inspect tenant ledger", runbook: "docs/finops.md"}

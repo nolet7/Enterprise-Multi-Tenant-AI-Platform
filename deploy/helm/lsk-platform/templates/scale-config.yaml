@@ -7,6 +7,8 @@ data:
   APP_ACCESS_MODE: {{ .Values.scale.appAccessMode | default "explicit" | quote }}
   DB_POOL_MAX: {{ .Values.scale.dbPoolMax | default 8 | quote }}
   DB_POOL_TIMEOUT: "2"
+  FINOPS_ENFORCE: "1"
+  FINOPS_RATE_CARDS_JSON: {{ .Values.scale.rateCards | default dict | toJson | quote }}
   LANGSMITH_TRACING: "false"
   MAX_ACTIVE_REQUESTS: {{ .Values.scale.maxActiveRequests | default 64 | quote }}
   MODEL_MAX_CONCURRENT: {{ .Values.scale.modelMaxConcurrent | default 12 | quote }}

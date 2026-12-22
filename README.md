@@ -55,3 +55,6 @@ The [GKE + Cloud SQL deployment guide](infra/gcp/README.md) describes a separate
 
 ## Enterprise-scale hardening (v1.1)
 See [enterprise-scale review and capacity gates](docs/enterprise-scale-review.md) for implemented connection pooling, bounded admission, indexed retrieval, app-specific authorization, LangChain Core prompts, opt-in LangSmith metadata tracing, test evidence and the proposed large-scale architecture. The reference is not certified for live high-traffic production. PostgreSQL runtime pools must be sized together with maximum deployment replicas.
+
+### FinOps and cloud cost governance
+The platform includes a tenant/application external-AI cost ledger, versioned rate cards, admission budgets, unresolved charge holds, invoice reconciliation, tenant portal cost view, Grafana dashboard and alert rules. See [FinOps setup and requirements coverage](docs/finops.md) for strict mode, synthetic configuration examples, separate cloud invoice reporting and production acceptance gaps.

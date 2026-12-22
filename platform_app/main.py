@@ -10,6 +10,7 @@ import os
 import secrets
 import time
 import uuid
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
@@ -18,12 +19,13 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from .db import open_database, DatabaseBusy
 from .guard import AdmissionGuard
+from .finops import FinOps, FinanceError, TENANT_SCOPE
 from .ai_telemetry import MetadataTracer, TRACE_PERMISSION
 from langsmith import tracing_context
 from contextlib import asynccontextmanager
 from fastapi.responses import JSONResponse
 from .auth import OIDCVerifier
-from .provider import ModelProvider, ProviderError
+from .provider import ModelProvider, ProviderError, GROUNDED_PROMPT
 from .retrieval import retrieve, chunks, Embedder, hybrid_search
 from .workflows import build_workflow
 from prometheus_client import CollectorRegistry, Counter, Histogram, Gauge, generate_latest
@@ -36,6 +38,15 @@ def uid(): return uuid.uuid4().hex
 def fail(status, detail): raise HTTPException(status,detail)
 def audit(con, p, event, resource):
     con.execute("INSERT INTO audit(tenant,actor,event,resource) VALUES(?,?,?,?)",(p["tenant"],p["id"],event,resource))
+
+class MoneyBudgetIn(BaseModel):
+    app_id: str | None = Field(default=None,max_length=64)
+    daily_micros: int = Field(ge=0,le=10**15)
+    monthly_micros: int = Field(ge=0,le=10**15)
+
+class ReconcileIn(BaseModel):
+    confirmed_micros: int = Field(ge=0,le=10**15)
+    reference: str = Field(min_length=1,max_length=100)
 
 class TenantIn(BaseModel):
     name: str = Field(min_length=1,max_length=100)
@@ -75,6 +86,7 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
     db = open_database(path)
     bootstrap = bootstrap if bootstrap is not None else os.getenv("BOOTSTRAP_TOKEN","")
     provider = provider or ModelProvider()
+    finops=FinOps(db)
     verifier = verifier or OIDCVerifier.from_env()
     mode=os.getenv("APP_ACCESS_MODE","tenant")
     if mode not in ("tenant","explicit"): raise ValueError("Invalid APP_ACCESS_MODE")
@@ -89,13 +101,18 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
         finally:
             metadata_tracer.close()
             if hasattr(db,"close"): db.close()
-    app = FastAPI(title="LSK Enterprise AI Platform", version="1.1.0", lifespan=lifespan)
+    app = FastAPI(title="LSK Enterprise AI Platform", version="1.2.0", lifespan=lifespan)
     @app.exception_handler(DatabaseBusy)
     async def database_busy(_request, _exc):
         return JSONResponse({"detail":"Database temporarily busy"},status_code=503,headers={"Retry-After":"1"})
     registry=CollectorRegistry()
     counter=Counter("platform_http_requests_total","HTTP requests",["method","status"],registry=registry)
     rejected=Counter("platform_admission_rejections_total","Requests rejected before application dispatch",["status"],registry=registry)
+    finops_events=Counter("platform_finops_events_total","FinOps operational events (not invoice totals)",["outcome"],registry=registry)
+    estimated_cost=Counter("platform_finops_estimated_usd_total","Provider usage estimated USD, process counter",["operation"],registry=registry)
+    @app.exception_handler(FinanceError)
+    async def finance_error(_request,exc):
+        return JSONResponse({"detail":exc.message},status_code=exc.status)
     errors=Counter("platform_http_errors_total","HTTP 5xx errors",registry=registry)
     latency=Histogram("platform_http_request_duration_seconds","HTTP request latency",["method"],registry=registry)
     model_latency=Histogram("platform_model_duration_seconds","Model completion latency",["outcome"],registry=registry)
@@ -116,6 +133,41 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
     def embedding_for(policy):
         if external_embedder.url and policy["external_allowed"] and external_embedder.model in policy["allowed_models"]: return external_embedder
         return local_embedder
+
+    def reserve_paid(con,p,aid,operation,route,provider_type,model,inputs,outputs):
+        try:
+            eid,warning=finops.reserve(con,p["tenant"],aid,operation,route,provider_type,model,inputs,outputs)
+        except FinanceError as exc:
+            finops_events.labels("budget_denied" if exc.status==429 else "configuration_denied").inc()
+            raise
+        if warning: finops_events.labels("budget_warning").inc()
+        return eid
+
+    def settle_paid(p,eid,operation,inputs=None,outputs=None):
+        if not eid: return
+        settled=finops.settle(p["tenant"],eid,inputs,outputs)
+        if settled:
+            finops_events.labels(settled["state"]).inc()
+            if settled["over_reservation"]: finops_events.labels("reservation_exceeded").inc()
+            estimated_cost.labels(operation).inc(settled["estimated_micros"]/1000000)
+
+    def encode_tracked(embedder,texts,aid,p,operation):
+        if not embedder.url:
+            return embedder.encode(texts)
+        with db.write(p["tenant"]) as con:
+            app_exists(con,p,aid)
+            policy=get_policy(con,p)
+            if not policy["external_allowed"] or embedder.model not in policy["allowed_models"]:
+                fail(403,"Embedding model not permitted")
+            eid=reserve_paid(con,p,aid,operation,embedder.model,"embedding-compatible",embedder.model,
+                             sum(len(t.encode("utf-8")) for t in texts)+64*len(texts),0)
+        try:
+            vectors,tokens=embedder.encode_with_usage(texts)
+        except Exception:
+            settle_paid(p,eid,operation)
+            raise
+        settle_paid(p,eid,operation,tokens,0 if tokens is not None else None)
+        return vectors
 
     @app.middleware("http")
     async def observe(request: Request, call_next):
@@ -302,7 +354,7 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
                 if not con.execute("UPDATE usage SET reserved=reserved+? WHERE tenant=? AND day=? AND reserved+?<=?",(cost,p["tenant"],today,cost,quota)).rowcount:
                     fail(429,"Daily usage quota exceeded")
         parts=list(chunks(body.text))
-        try: vectors=embedder.encode([part for _,part in parts])
+        try: vectors=encode_tracked(embedder,[part for _,part in parts],aid,p,"embedding_ingestion")
         except (ValueError,httpx.HTTPError,KeyError,TypeError): fail(503,"Embedding provider unavailable")
         with db.write(p["tenant"]) as con:
             app_exists(con,p,aid)
@@ -405,13 +457,14 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
             quota=con.execute("SELECT quota FROM tenants WHERE id=?",(p["tenant"],)).fetchone()["quota"]
             con.execute("INSERT OR IGNORE INTO usage(tenant,day) VALUES(?,?)",(p["tenant"],today))
             if not con.execute("UPDATE usage SET reserved=reserved+?,requests=requests+1 WHERE tenant=? AND day=? AND reserved+?<=?",(len(body.question.encode())+body.max_tokens,p["tenant"],today,len(body.question.encode())+body.max_tokens,quota)).rowcount: fail(429,"Daily usage quota exceeded")
-        try: vector=embedder.encode([body.question])[0]
+        try: vector=encode_tracked(embedder,[body.question],aid,p,"embedding_query")[0]
         except (ValueError,httpx.HTTPError,KeyError,TypeError): fail(503,"Embedding provider unavailable")
         with db.connect(p["tenant"]) as con:
             app_exists(con,p,aid)
             evidence=hybrid_search(con,p["tenant"],aid,body.question,vector,embedder.model,is_pg)
             if not evidence and not is_pg:
                 evidence=retrieve(con.execute("SELECT id,title,body FROM documents WHERE tenant=? AND app=? ORDER BY id LIMIT 200",(p["tenant"],aid)),body.question)
+        cost_event=None
         with db.write(p["tenant"]) as con:
             app_exists(con,p,aid)
             # Recheck external model permission before inference (policy may have changed).
@@ -425,6 +478,13 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
             extra=units-len(body.question.encode())-body.max_tokens
             if not con.execute("UPDATE usage SET reserved=reserved+? WHERE tenant=? AND day=? AND reserved+?<=?",(extra,p["tenant"],today,extra,quota)).rowcount: fail(429,"Daily usage quota exceeded")
             audit(con,p,"query.reserved",aid)
+            if body.model!="local-evidence" and evidence:
+                cfg=getattr(provider,"routes",{}).get(body.model)
+                if not cfg: fail(400,"Unknown provider route")
+                with tracing_context(enabled=False):
+                    messages=GROUNDED_PROMPT.format_messages(payload=json.dumps({"question":body.question,"evidence":evidence}))
+                bound=sum(len(m.content.encode("utf-8")) for m in messages)+256
+                cost_event=reserve_paid(con,p,aid,"inference",body.model,cfg["type"],cfg["model"],bound,body.max_tokens)
         inference_started=datetime.now(timezone.utc)
         inference_clock=time.monotonic()
         try:
@@ -435,10 +495,14 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
                 completion=None
                 answer=provider.answer(body.question,evidence,body.max_tokens)
         except ProviderError:
+            settle_paid(p,cost_event,"inference")
             model_latency.labels("failed").observe(time.monotonic()-inference_clock)
             metadata_tracer.emit(current_policy,inference_started,len(evidence),0,0,False)
             with db.write(p["tenant"]) as con: audit(con,p,"query.provider_failed",aid)
             fail(503,"Model provider unavailable")
+        settle_paid(p,cost_event,"inference",
+                    completion.input_tokens if completion and getattr(completion,"usage_reported",False) else None,
+                    completion.output_tokens if completion and getattr(completion,"usage_reported",False) else None)
         with db.write(p["tenant"]) as con:
             audit(con,p,"query.completed",aid)
             if completion:
@@ -448,6 +512,41 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
             completion.input_tokens if completion else 0,completion.output_tokens if completion else 0,True)
         return {"answer":answer,"sources":evidence,"reserved_units":units,"provider":completion.model if completion else provider.model}
 
+
+    @app.put("/v1/tenants/{tenant}/finops/budget")
+    def set_finops_budget(tenant:str,body:MoneyBudgetIn,authorization:str=Header(default="")):
+        if not bootstrap or not secrets.compare_digest(authorization,"Bearer "+bootstrap): fail(403,"Platform FinOps administrator required")
+        if body.daily_micros>body.monthly_micros: fail(400,"Daily budget exceeds monthly budget")
+        scope=body.app_id or TENANT_SCOPE
+        with db.write(tenant) as con:
+            if not con.execute("SELECT 1 FROM tenants WHERE id=?",(tenant,)).fetchone(): fail(404,"Tenant not found")
+            if body.app_id and not con.execute("SELECT 1 FROM applications WHERE tenant=? AND id=?",(tenant,scope)).fetchone(): fail(404,"Application not found")
+            con.execute("INSERT INTO cost_budgets VALUES(?,?,?,?) ON CONFLICT(tenant,scope) DO UPDATE SET daily_micros=excluded.daily_micros,monthly_micros=excluded.monthly_micros",(tenant,scope,body.daily_micros,body.monthly_micros))
+            audit(con,{"tenant":tenant,"id":"bootstrap"},"finops.budget_changed",scope)
+        return body.model_dump()
+
+    @app.get("/v1/finops/summary")
+    def finops_summary(month:str="",p=Depends(identity)):
+        require(p,"tenant_admin")
+        month=month or datetime.now(timezone.utc).strftime("%Y-%m")
+        if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])",month): fail(400,"Month must be YYYY-MM")
+        with db.connect(p["tenant"]) as con: return finops.summary(con,p["tenant"],month)
+
+    @app.get("/v1/finops/events")
+    def finops_events_list(month:str="",after:str="",limit:int=100,p=Depends(identity)):
+        require(p,"tenant_admin")
+        month=month or datetime.now(timezone.utc).strftime("%Y-%m")
+        if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])",month) or not 1<=limit<=200: fail(400,"Invalid month or page size")
+        with db.connect(p["tenant"]) as con:
+            return [dict(r) for r in con.execute("SELECT * FROM cost_events WHERE tenant=? AND month=? AND id>? ORDER BY id LIMIT ?",(p["tenant"],month,after,limit))]
+
+    @app.post("/v1/tenants/{tenant}/finops/events/{eid}/reconcile")
+    def reconcile_event(tenant:str,eid:str,body:ReconcileIn,authorization:str=Header(default="")):
+        if not bootstrap or not secrets.compare_digest(authorization,"Bearer "+bootstrap): fail(403,"Platform FinOps administrator required")
+        with db.write(tenant) as con:
+            changed=finops.reconcile(con,tenant,eid,body.confirmed_micros,body.reference)
+            if changed: audit(con,{"tenant":tenant,"id":"bootstrap"},"finops.reconciled",eid)
+        return {"reconciled":True,"id":eid}
 
     @app.get("/v1/usage")
     def usage(p=Depends(identity)):
