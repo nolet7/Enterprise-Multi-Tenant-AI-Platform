@@ -27,6 +27,7 @@ from langsmith import tracing_context
 from contextlib import asynccontextmanager
 from fastapi.responses import JSONResponse
 from .auth import OIDCVerifier
+from .password_login import LabPasswords, PasswordError
 from .browser_sso import browser_config, csp_connect
 from .provider import ModelProvider, ProviderError, grounded_messages
 from .studio import register_studio
@@ -61,6 +62,12 @@ class OIDCBinding(BaseModel):
     tenant_id: str = Field(min_length=1,max_length=64)
     subject: str = Field(min_length=1,max_length=255)
     role: Literal["tenant_admin","developer","viewer"]
+class PasswordLoginIn(BaseModel):
+    username: str = Field(min_length=1,max_length=64)
+    password: str = Field(min_length=1,max_length=128)
+class PasswordBindIn(PasswordLoginIn):
+    tenant_id: str = Field(min_length=1,max_length=64)
+    identity_id: str = Field(min_length=1,max_length=64)
 class AppIn(BaseModel):
     name: str = Field(min_length=1,max_length=100)
 class DocIn(BaseModel):
@@ -103,6 +110,7 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
     notifier=QueueNotifier()
     verifier = verifier or OIDCVerifier.from_env()
     sso=browser_config(verifier)
+    passwords=LabPasswords(db,os.getenv("LAB_PASSWORD_LOGIN","0")=="1")
     mode=os.getenv("APP_ACCESS_MODE","tenant")
     if mode not in ("tenant","explicit"): raise ValueError("Invalid APP_ACCESS_MODE")
     strict_apps = mode == "explicit"
@@ -221,6 +229,8 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
         if scheme.lower()!="bearer" or not token: fail(401,"Bearer credential required")
         with db.connect(credential=digest(token)) as con:
             row=con.execute("SELECT id,tenant,role FROM identities WHERE token_hash=?",(digest(token),)).fetchone()
+        if not row:
+            row=passwords.resolve(token)
         if not row and verifier and token.count(".")==2:
             try: subject=verifier.subject(token)
             except jwt.PyJWTError: fail(401,"Invalid OIDC credential")
@@ -246,6 +256,26 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
     @app.get("/", include_in_schema=False)
     def portal():
         return FileResponse(Path(__file__).with_name("studio.html"),headers={"Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self'; connect-src "+csp_connect(sso)+"; object-src 'none'; base-uri 'none'; frame-ancestors 'none'","Cache-Control":"no-store"})
+
+    @app.get("/v1/studio/password-config")
+    def password_config(): return {"enabled":passwords.enabled}
+
+    @app.post("/v1/studio/password-login")
+    def password_login(body:PasswordLoginIn):
+        try: return passwords.login(body.username,body.password)
+        except PasswordError as exc: fail(exc.status,str(exc))
+
+    @app.post("/v1/studio/password-bindings")
+    def password_bind(body:PasswordBindIn, authorization:str=Header(default="")):
+        if not bootstrap or not secrets.compare_digest(authorization,"Bearer "+bootstrap): fail(403,"Bootstrap authorization required")
+        try: passwords.bind(body.tenant_id,body.identity_id,body.username,body.password)
+        except PasswordError as exc: fail(exc.status,str(exc))
+        return {"bound":True}
+
+    @app.post("/v1/studio/password-logout")
+    def password_logout(authorization:str=Header(default=""),p=Depends(identity)):
+        passwords.logout(p["tenant"],p["id"],authorization.partition(" ")[2])
+        return {"signed_out":True}
 
     @app.get("/v1/studio/sso-config")
     def studio_sso_config(): return sso

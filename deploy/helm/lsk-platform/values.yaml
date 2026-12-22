@@ -43,6 +43,7 @@ managedPrometheus:
 extraEnvFrom: []
 
 scale:
+  labPasswordLogin: false
   rateCards: {}
   appAccessMode: explicit
   dbPoolMax: 8

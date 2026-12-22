@@ -4,6 +4,7 @@ kind: ConfigMap
 metadata:
   name: {{ .Release.Name }}-scale
 data:
+  LAB_PASSWORD_LOGIN: {{ if .Values.scale.labPasswordLogin }}"1"{{ else }}"0"{{ end }}
   APP_ACCESS_MODE: {{ .Values.scale.appAccessMode | default "explicit" | quote }}
   DB_POOL_MAX: {{ .Values.scale.dbPoolMax | default 8 | int64 | quote }}
   DB_POOL_TIMEOUT: "2"

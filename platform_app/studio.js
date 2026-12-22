@@ -4,7 +4,7 @@ const val=id=>$(id).value;
 const text=(id,value)=>{$(id).textContent=String(value??"");};
 const el=(tag,value,cls)=>{const e=document.createElement(tag);if(value!==undefined)e.textContent=String(value);if(cls)e.className=cls;return e;};
 let token="", me=null, generation=0, apps=[], agents=[], detail=null, models=[], currentPage="overview", busy=false;
-let editing=false;
+let editing=false, passwordSession=false;
 const isManager=()=>me&&me.role!=="viewer";
 const isAdmin=()=>me&&me.role==="tenant_admin";
 const appPath=()=>{if(!val("appSelect"))throw Error("Create or select an application first.");return "/v1/apps/"+encodeURIComponent(val("appSelect"));};
@@ -25,8 +25,8 @@ async function api(path,method="GET",body){
 async function task(fn,message="Done."){if(busy)return;busy=true;document.body.setAttribute("aria-busy","true");status("Working…");const selected=[...document.querySelectorAll("button:not(:disabled)")];for(const b of selected)if(b.id!=="disconnect")b.disabled=true;try{await fn();status(message);}catch(e){status(e.message,true);}finally{busy=false;document.body.removeAttribute("aria-busy");for(const b of selected)b.disabled=false;}}
 function page(id){if((["builder","deployments"].includes(id)&&!isManager())||(id==="governance"&&!isAdmin()))id="overview";currentPage=id;if(id!=="governance"){$("credential").hidden=true;text("credential","");}for(const p of document.querySelectorAll(".page"))p.hidden=p.id!==id;for(const b of document.querySelectorAll("nav button"))b.classList.toggle("active",b.dataset.page===id);text("pageTitle",({overview:"Overview",builder:"Agent builder",deployments:"Deployments",playground:"Playground",catalog:"Published agents",knowledge:"Knowledge base",governance:"Governance & cost"})[id]);}
 function roles(){for(const e of document.querySelectorAll(".manage"))e.hidden=!isManager();for(const e of document.querySelectorAll(".admin"))e.hidden=!isAdmin();for(const o of $("runEnv").options)o.disabled=!isManager()&&o.value!=="production";if(!isManager())$("runEnv").value="production";}
-function clearSensitive(){token="";me=null;generation++;apps=[];agents=[];detail=null;models=[];editing=false;$("loginForm").reset();for(const form of document.querySelectorAll("#shell form"))form.reset();for(const id of ["appSelect","agentSelect","versionSelect","releaseVersion","identitySelect","model"])$(id).replaceChildren();for(const id of ["registry","catalogList","pipeline","releases","runs","docs","answer","evalResult","previewResult","costSummary","grants","actions","credential","auditResult","jobResult","testCases","status","loginStatus"])$(id).replaceChildren();$("credential").hidden=true;$("jobResult").hidden=true;$("shell").hidden=true;$("login").hidden=false;$("disconnect").hidden=true;text("roleBadge","Disconnected");}
-$("disconnect").addEventListener("click",clearSensitive);
+function clearSensitive(){passwordSession=false;$("passwordForm").reset();token="";me=null;generation++;apps=[];agents=[];detail=null;models=[];editing=false;$("loginForm").reset();for(const form of document.querySelectorAll("#shell form"))form.reset();for(const id of ["appSelect","agentSelect","versionSelect","releaseVersion","identitySelect","model"])$(id).replaceChildren();for(const id of ["registry","catalogList","pipeline","releases","runs","docs","answer","evalResult","previewResult","costSummary","grants","actions","credential","auditResult","jobResult","testCases","status","loginStatus"])$(id).replaceChildren();$("credential").hidden=true;$("jobResult").hidden=true;$("shell").hidden=true;$("login").hidden=false;$("disconnect").hidden=true;text("roleBadge","Disconnected");}
+$("disconnect").addEventListener("click",async()=>{try{if(passwordSession&&token)await api("/v1/studio/password-logout","POST");}catch(e){/* clear local credentials even if remote revocation fails */}finally{clearSensitive();}});
 async function connectCredential(value){
   token=value;generation++;
   try{me=await api("/v1/me");models=await api("/v1/models");$("login").hidden=true;$("shell").hidden=false;$("disconnect").hidden=false;text("roleBadge",me.role.replaceAll("_"," "));roles();options("model",models.map(m=>({label:m.id,value:m.id})), "local-evidence");await refreshApps();page("overview");}catch(e){clearSensitive();throw e;}
@@ -113,3 +113,28 @@ async function configureSSO(){
   }catch(e){status("SSO: "+e.message,true);}
 }
 configureSSO();
+async function configurePasswordLogin(){
+  try {
+    const config=await fetch("/v1/studio/password-config",{cache:"no-store"}).then(r=>r.json());
+    if(!config.enabled)return;
+    $("passwordForm").hidden=false;$("loginForm").hidden=true;$("tokenToggle").hidden=false;
+    text("loginHint","Sign in with your departmental username and password.");
+    $("tokenToggle").addEventListener("click",()=>{
+      const showToken=$("loginForm").hidden;
+      $("loginForm").hidden=!showToken;$("passwordForm").hidden=showToken;
+      text("tokenToggle",showToken?"Use username and password instead":"Use access token instead");
+    });
+    $("passwordForm").addEventListener("submit",event=>{
+      event.preventDefault();
+      const username=val("username").trim(),password=val("password");
+      $("password").value="";
+      task(async()=>{
+        const r=await fetch("/v1/studio/password-login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({username,password}),cache:"no-store"});
+        const result=await r.json();
+        if(!r.ok)throw Error(typeof result.detail==="string"?result.detail:"Sign-in failed");
+        await connectCredential(result.access_token);passwordSession=true;
+      },"Connected.");
+    });
+  } catch(e){/* token and enterprise SSO are still available */}
+}
+configurePasswordLogin();

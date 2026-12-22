@@ -48,6 +48,10 @@ CREATE TABLE IF NOT EXISTS studio_release_pins(tenant TEXT NOT NULL, release_id 
 CREATE TABLE IF NOT EXISTS studio_eval_jobs(tenant TEXT NOT NULL, agent TEXT NOT NULL, version INTEGER NOT NULL, seq INTEGER NOT NULL, app TEXT NOT NULL, lease TEXT, lease_until BIGINT NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0, cursor INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(tenant,agent,version,seq), FOREIGN KEY(tenant,agent,version,seq) REFERENCES studio_evaluations(tenant,agent,version,seq), FOREIGN KEY(tenant,app) REFERENCES applications(tenant,id));
 CREATE INDEX IF NOT EXISTS studio_eval_jobs_claim ON studio_eval_jobs(tenant,lease_until);
 CREATE TABLE IF NOT EXISTS provider_circuits(group_key TEXT PRIMARY KEY REFERENCES provider_admission(group_key), failures INTEGER NOT NULL DEFAULT 0, open_until BIGINT NOT NULL DEFAULT 0, probe_lease TEXT);
+CREATE TABLE IF NOT EXISTS lab_password_accounts(tenant TEXT NOT NULL, identity_id TEXT NOT NULL, username_hash TEXT UNIQUE NOT NULL, salt TEXT NOT NULL, verifier TEXT NOT NULL, PRIMARY KEY(tenant,identity_id), FOREIGN KEY(tenant,identity_id) REFERENCES identities(tenant,id));
+CREATE TABLE IF NOT EXISTS lab_password_sessions(tenant TEXT NOT NULL, identity_id TEXT NOT NULL, token_hash TEXT PRIMARY KEY, expires BIGINT NOT NULL, FOREIGN KEY(tenant,identity_id) REFERENCES identities(tenant,id));
+CREATE INDEX IF NOT EXISTS lab_password_sessions_tenant ON lab_password_sessions(tenant,identity_id,expires);
+CREATE TABLE IF NOT EXISTS lab_login_windows(scope TEXT PRIMARY KEY, minute BIGINT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0);
 """
 class Database:
     def __init__(self, path):
