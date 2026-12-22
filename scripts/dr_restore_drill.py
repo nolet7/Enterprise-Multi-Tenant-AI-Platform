@@ -20,7 +20,7 @@ def main():
     env=os.environ.copy()
     def connect(name):
         return psycopg.connect(dbname=name,host=env["PGHOST"],port=env.get("PGPORT","5432"),user=env.get("PGUSER","postgres"))
-    tables=["tenants","documents","document_chunks","workflow_runs","workflow_checkpoints","action_outbox","cost_events","cost_periods","ingestion_jobs","audit","studio_agents","studio_versions","studio_knowledge_revisions","studio_evaluations","studio_deployments","studio_releases","studio_runs"]
+    tables=["tenants","documents","document_chunks","workflow_runs","workflow_checkpoints","action_outbox","cost_events","cost_periods","ingestion_jobs","audit","studio_agents","studio_versions","studio_knowledge_revisions","studio_evaluations","studio_deployments","studio_releases","studio_runs","studio_release_pins","studio_eval_jobs","provider_circuits"]
     def counts(name):
         with connect(name) as con:
             return {t:con.execute("SELECT count(*) FROM "+t).fetchone()[0] for t in tables}

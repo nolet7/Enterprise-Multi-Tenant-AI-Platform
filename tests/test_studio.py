@@ -121,6 +121,55 @@ class StudioTests(unittest.TestCase):
         self.client.put("/v1/tenants/"+self.tenant["tenant_id"]+"/policy",headers=self.h("boot"),json={"external_allowed":False,"allowed_models":[]})
         self.post(self.agent+"/run",self.dev,{"question":"travel","environment":"development"},403)
         self.assertEqual(len(self.calls),1)
+    def test_knowledge_release_refresh_and_catalog(self):
+        self.promote(1)
+        self.assertTrue(self.get("/v1/studio/catalog",self.view)[0]["ready"])
+        self.assertEqual(self.get("/v1/studio/catalog",self.other),[])
+        self.post(self.base+"/documents",self.dev,{"title":"New policy","text":"Parking requires permission."})
+        self.assertFalse(self.get("/v1/studio/catalog",self.view)[0]["ready"])
+        self.post(self.agent+"/run",self.view,{"question":"travel"},409)
+        self.evaluate()
+        self.release(1,"staging",1,"refresh",409)
+        self.release(1,"development",1,"refresh")
+        self.release(1,"staging",1,"refresh")
+        pending=self.release(1,"production",1,"refresh")
+        self.evaluate() # a changed evaluation cannot silently replace requested approval
+        self.post(self.agent+"/releases/"+pending["id"]+"/review",self.admin,{"decision":"approve"},409)
+        self.post(self.agent+"/releases/"+pending["id"]+"/review",self.admin,{"decision":"reject"})
+        pending=self.release(1,"production",1,"refresh")
+        self.post(self.agent+"/releases/"+pending["id"]+"/review",self.admin,{"decision":"approve"})
+        self.assertEqual(self.post(self.agent+"/run",self.view,{"question":"travel"})["version"],1)
+    def test_queued_evaluation_checkpoints_and_authorization(self):
+        r=self.post(self.agent+"/versions/1/evaluation-jobs",self.dev,{},202)
+        self.assertEqual(r["state"],"queued")
+        self.assertEqual(self.app.state.process_studio_evaluation(self.other)["status"],"idle")
+        self.assertEqual(self.app.state.process_studio_evaluation(self.admin)["status"],"queued")
+        e=self.get(self.agent+"/versions/1",self.dev)["evaluation"]
+        self.assertEqual(len(e["results"]),1)
+        self.assertEqual(self.app.state.process_studio_evaluation(self.admin)["status"],"passed")
+        self.release(1,"development")
+        self.post(self.agent+"/versions/1/evaluation-jobs",self.dev,{},202)
+        self.client.delete("/v1/identities/"+self.developer["identity_id"],headers=self.h(self.admin))
+        self.assertEqual(self.app.state.process_studio_evaluation(self.admin)["status"],"failed")
+    def test_shared_circuit_breaker_single_probe(self):
+        import uuid
+        from platform_app.distributed import DistributedLimiter,RateDenied
+        from platform_app.db import open_database
+        db=open_database(None if self.use_postgres else Path(self.temp.name)/"db")
+        if hasattr(db,"close"): self.addCleanup(db.close)
+        limiter=DistributedLimiter(db);replica=DistributedLimiter(db)
+        group="test-"+uuid.uuid4().hex;t=self.tenant["tenant_id"]
+        for n in range(3):
+            with db.write(t) as con: limiter.acquire(con,t,group,"lease-"+group+str(n),10,now=1000+n)
+            limiter.release("lease-"+group+str(n),False,now=1000+n)
+        with self.assertRaises(RateDenied):
+            with db.write(t) as con: replica.acquire(con,t,group,"reject-"+group,10,now=1003)
+        with db.write(t) as con: replica.acquire(con,t,group,"probe-"+group,10,now=1033)
+        with self.assertRaises(RateDenied):
+            with db.write(t) as con: limiter.acquire(con,t,group,"second-"+group,10,now=1034)
+        replica.release("probe-"+group,True,now=1035)
+        with db.write(t) as con: limiter.acquire(con,t,group,"recovered-"+group,10,now=1036)
+        limiter.release("recovered-"+group,True,now=1037)
     def test_portal_and_assets(self):
         for path in ["/","/studio.js","/studio.css","/workspace"]:
             r=self.client.get(path);self.assertEqual(r.status_code,200)

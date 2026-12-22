@@ -2,7 +2,7 @@
 import os
 from urllib.parse import urlparse
 import httpx
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
 
 def main():
     url=os.environ.get("STUDIO_URL","http://127.0.0.1:8765")
@@ -19,9 +19,9 @@ def main():
         page.goto(url)
         def login(credential):
             page.locator("#token").fill(credential);page.locator("#loginForm button").click()
-            page.wait_for_function("document.querySelector('#status').textContent === 'Connected.'")
-        def nav(name):page.get_by_role("navigation").get_by_role("button",name=name,exact=True).click();page.wait_for_function("!document.body.hasAttribute('aria-busy')")
-        def done(message):page.wait_for_function("(message)=>document.querySelector('#status').textContent===message",arg=message)
+            expect(page.locator("#status")).to_have_text("Connected.",timeout=10000)
+        def nav(name):page.get_by_role("navigation").get_by_role("button",name=name,exact=True).click();expect(page.locator("body")).not_to_have_attribute("aria-busy","true",timeout=10000)
+        def done(message):expect(page.locator("#status")).to_have_text(message,timeout=10000)
         login(dev)
         page.locator("#appName").fill("Maintenance knowledge")
         page.locator("#appForm button").click();done("Application created.")

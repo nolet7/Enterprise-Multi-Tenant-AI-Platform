@@ -44,6 +44,7 @@ def main():
             try:
                 result=run_once(token,subscriber,subscription)
                 app.state.recover_workflow(token)
+                app.state.process_studio_evaluation(token)
                 app.state.deliver_action(token)
                 if result["status"]=="idle": time.sleep(2)
             except Exception:

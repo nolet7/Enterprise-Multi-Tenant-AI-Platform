@@ -1,0 +1,72 @@
+{
+  "environment": "production",
+  "release_sha": "",
+  "checks": {
+    "regression_ci": {
+      "status": "pending",
+      "evidence": "",
+      "reviewer": "",
+      "date": ""
+    },
+    "gcp_deployment": {
+      "status": "pending",
+      "evidence": "",
+      "reviewer": "",
+      "date": ""
+    },
+    "live_identity": {
+      "status": "pending",
+      "evidence": "",
+      "reviewer": "",
+      "date": ""
+    },
+    "provider_connector": {
+      "status": "pending",
+      "evidence": "",
+      "reviewer": "",
+      "date": ""
+    },
+    "billing_reconciliation": {
+      "status": "pending",
+      "evidence": "",
+      "reviewer": "",
+      "date": ""
+    },
+    "load_capacity": {
+      "status": "pending",
+      "evidence": "",
+      "reviewer": "",
+      "date": ""
+    },
+    "disaster_recovery": {
+      "status": "pending",
+      "evidence": "",
+      "reviewer": "",
+      "date": ""
+    },
+    "security_review": {
+      "status": "pending",
+      "evidence": "",
+      "reviewer": "",
+      "date": ""
+    },
+    "monitoring_alerts": {
+      "status": "pending",
+      "evidence": "",
+      "reviewer": "",
+      "date": ""
+    },
+    "rollback": {
+      "status": "pending",
+      "evidence": "",
+      "reviewer": "",
+      "date": ""
+    },
+    "knowledge_governance": {
+      "status": "pending",
+      "evidence": "",
+      "reviewer": "",
+      "date": ""
+    }
+  }
+}

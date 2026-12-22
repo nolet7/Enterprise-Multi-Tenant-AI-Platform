@@ -15,6 +15,8 @@ data:
   PROVIDER_RPM: {{ .Values.scale.providerRpm | quote }}
   PROVIDER_TPM: {{ .Values.scale.providerTpm | quote }}
   PROVIDER_CONCURRENCY: {{ .Values.scale.providerConcurrency | quote }}
+  PROVIDER_CIRCUIT_FAILURES: {{ .Values.scale.providerCircuitFailures | default 3 | quote }}
+  PROVIDER_CIRCUIT_COOLDOWN_SECONDS: {{ .Values.scale.providerCircuitCooldownSeconds | default 30 | quote }}
   TENANT_PAID_RPM: {{ .Values.scale.tenantPaidRpm | quote }}
   INGESTION_TOPIC: {{ .Values.ingestion.topic | quote }}
   INGESTION_WORKER_ONLY: {{ if .Values.ingestion.workerOnly }}"1"{{ else }}"0"{{ end }}

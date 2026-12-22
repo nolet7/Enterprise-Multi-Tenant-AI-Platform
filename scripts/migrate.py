@@ -16,7 +16,7 @@ def main():
         con.execute(sql.SQL("GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO {}").format(sql.Identifier(role)))
         con.execute(sql.SQL("REVOKE UPDATE,DELETE ON audit FROM {}").format(sql.Identifier(role)))
         con.execute(sql.SQL("REVOKE DELETE ON cost_events,cost_periods,cost_model_periods FROM {}").format(sql.Identifier(role)))
-        con.execute(sql.SQL("REVOKE UPDATE,DELETE ON studio_versions,studio_runs FROM {}").format(sql.Identifier(role)))
+        con.execute(sql.SQL("REVOKE UPDATE,DELETE ON studio_versions,studio_runs,studio_release_pins FROM {}").format(sql.Identifier(role)))
         con.execute(sql.SQL("REVOKE DELETE ON studio_evaluations,studio_releases FROM {}").format(sql.Identifier(role)))
         con.execute(sql.SQL("GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO {}").format(sql.Identifier(role)))
     print("Migration and least-privilege application grant complete.")

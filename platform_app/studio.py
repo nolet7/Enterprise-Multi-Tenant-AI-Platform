@@ -19,7 +19,7 @@ class AgentSpec(BaseModel):
     model: str = Field(default="local-evidence",min_length=1,max_length=100)
     max_tokens: int = Field(default=512,ge=32,le=2048)
     workflow: Literal["grounded_qa","ticket_proposal"]="grounded_qa"
-    tests: list[EvaluationCase] = Field(min_length=2,max_length=5)
+    tests: list[EvaluationCase] = Field(min_length=2,max_length=20)
     @model_validator(mode="after")
     def test_coverage(self):
         if not any(c.expect_sources and c.answer_contains.strip() for c in self.tests):
@@ -36,7 +36,7 @@ class ReleaseIn(BaseModel):
     version: int = Field(ge=1)
     environment: Environment
     expected_revision: int = Field(ge=0)
-    operation: Literal["promote","rollback"]="promote"
+    operation: Literal["promote","rollback","refresh"]="promote"
 
 class ReviewIn(BaseModel):
     decision: Literal["approve","reject"]
@@ -70,9 +70,9 @@ def register_studio(app,db,identity,require,app_exists,audit,model_allowed,ask,w
         row=con.execute("SELECT revision FROM studio_knowledge_revisions WHERE tenant=? AND app=?",(p["tenant"],aid)).fetchone()
         return row["revision"] if row else 0
     def deployments(con,p,agent_id):
-        return [dict(r) for r in con.execute("SELECT environment,version,revision,release_id FROM studio_deployments WHERE tenant=? AND agent=? ORDER BY environment",(p["tenant"],agent_id))]
+        return [dict(r) for r in con.execute("SELECT d.environment,d.version,d.revision,d.release_id,p.knowledge_revision FROM studio_deployments d LEFT JOIN studio_release_pins p ON (d.tenant,d.release_id)=(p.tenant,p.release_id) WHERE d.tenant=? AND d.agent=? ORDER BY d.environment",(p["tenant"],agent_id))]
     def current(con,p,agent_id,env):
-        return con.execute("SELECT version,revision FROM studio_deployments WHERE tenant=? AND agent=? AND environment=?",(p["tenant"],agent_id,env)).fetchone()
+        return con.execute("SELECT d.version,d.revision,d.release_id,p.knowledge_revision FROM studio_deployments d LEFT JOIN studio_release_pins p ON (d.tenant,d.release_id)=(p.tenant,p.release_id) WHERE d.tenant=? AND d.agent=? AND d.environment=?",(p["tenant"],agent_id,env)).fetchone()
     def latest_eval(con,p,agent_id,n):
         r=con.execute("SELECT seq,state,knowledge_revision,results,started FROM studio_evaluations WHERE tenant=? AND agent=? AND version=? ORDER BY seq DESC LIMIT 1",(p["tenant"],agent_id,n)).fetchone()
         return {**dict(r),"results":json.loads(r["results"])} if r else None
@@ -81,14 +81,18 @@ def register_studio(app,db,identity,require,app_exists,audit,model_allowed,ask,w
         model_allowed(con,p,spec.model)
         active=current(con,p,agent_id,body.environment)
         if (active["revision"] if active else 0)!=body.expected_revision: fail(409,"Deployment changed; refresh before releasing")
-        if active and active["version"]==body.version: fail(409,"Version already active")
+        if body.operation=="refresh":
+            if not active or active["version"]!=body.version: fail(409,"Refresh requires the currently deployed version")
+            if active["knowledge_revision"]==knowledge_revision(con,p,aid): fail(409,"Knowledge revision is already active")
+        elif active and active["version"]==body.version: fail(409,"Version already active")
         ev=latest_eval(con,p,agent_id,body.version)
         if not ev or ev["state"]!="passed" or ev["knowledge_revision"]!=knowledge_revision(con,p,aid): fail(409,"Pass evaluation against current knowledge before release")
         if body.operation=="rollback":
             if not con.execute("SELECT 1 FROM studio_releases WHERE tenant=? AND agent=? AND environment=? AND version=? AND state='deployed'",(p["tenant"],agent_id,body.environment,body.version)).fetchone(): fail(409,"Rollback requires previously deployed version")
         elif body.environment!="development":
             prior=current(con,p,agent_id,"development" if body.environment=="staging" else "staging")
-            if not prior or prior["version"]!=body.version: fail(409,"Promote the same version from the preceding environment")
+            if not prior or prior["version"]!=body.version or prior["knowledge_revision"]!=ev["knowledge_revision"]: fail(409,"Promote the same evaluated version and knowledge revision from the preceding environment")
+        return ev
     def deploy(con,p,agent_id,body,rid):
         con.execute("INSERT INTO studio_deployments VALUES(?,?,?,?,?,?) ON CONFLICT(tenant,agent,environment) DO UPDATE SET version=excluded.version,revision=excluded.revision,release_id=excluded.release_id",(p["tenant"],agent_id,body.environment,body.version,body.expected_revision+1,rid))
         con.execute("UPDATE studio_releases SET state='deployed',reviewer=?,decided=? WHERE tenant=? AND id=?",(p["id"],now(),p["tenant"],rid))
@@ -100,8 +104,8 @@ def register_studio(app,db,identity,require,app_exists,audit,model_allowed,ask,w
             app_exists(con,p,aid)
             rows=con.execute("SELECT id,name,created FROM studio_agents WHERE tenant=? AND app=? ORDER BY created DESC,id LIMIT 200",(p["tenant"],aid)).fetchall()
             by_agent={}
-            for d in con.execute("""SELECT d.agent,d.environment,d.version,d.revision,d.release_id FROM studio_deployments d JOIN studio_agents a ON (a.tenant,a.id)=(d.tenant,d.agent) WHERE d.tenant=? AND a.app=? ORDER BY d.environment""",(p["tenant"],aid)):
-                by_agent.setdefault(d["agent"],[]).append({k:d[k] for k in ("environment","version","revision","release_id")})
+            for d in con.execute("""SELECT d.agent,d.environment,d.version,d.revision,d.release_id,p.knowledge_revision FROM studio_deployments d LEFT JOIN studio_release_pins p ON (d.tenant,d.release_id)=(p.tenant,p.release_id) JOIN studio_agents a ON (a.tenant,a.id)=(d.tenant,d.agent) WHERE d.tenant=? AND a.app=? ORDER BY d.environment""",(p["tenant"],aid)):
+                by_agent.setdefault(d["agent"],[]).append({k:d[k] for k in ("environment","version","revision","release_id","knowledge_revision")})
             result=[]
             for r in rows:
                 d=by_agent.get(r["id"],[])
@@ -171,7 +175,8 @@ def register_studio(app,db,identity,require,app_exists,audit,model_allowed,ask,w
             spec=version(con,p,agent_id,n)
             model_allowed(con,p,spec.model)
             prev=latest_eval(con,p,agent_id,n)
-            if prev and prev["state"]=="running" and prev["started"]+300>now(): fail(409,"Evaluation already running")
+            if len(spec.tests)>5: fail(400,"Use queued evaluation for more than five cases")
+            if prev and prev["state"] in ("queued","running") and (prev["state"]=="queued" or prev["started"]+300>now() or con.execute("SELECT 1 FROM studio_eval_jobs WHERE tenant=? AND agent=? AND version=? AND seq=?",(p["tenant"],agent_id,n,prev["seq"])).fetchone()): fail(409,"Evaluation already running")
             if prev and prev["state"]=="running":
                 con.execute("UPDATE studio_evaluations SET state='failed' WHERE tenant=? AND agent=? AND version=? AND seq=?",(p["tenant"],agent_id,n,prev["seq"]))
             seq=prev["seq"]+1 if prev else 1
@@ -196,14 +201,94 @@ def register_studio(app,db,identity,require,app_exists,audit,model_allowed,ask,w
             audit(con,p,"studio.evaluation."+state,agent_id)
             return latest_eval(con,p,agent_id,n)
 
+    @app.post(prefix+"/{agent_id}/versions/{n}/evaluation-jobs",status_code=202)
+    def enqueue_evaluation(aid:str,agent_id:str,n:int,p=Depends(identity)):
+        manage(p)
+        with db.write(p["tenant"]) as con:
+            agent(con,p,aid,agent_id); spec=version(con,p,agent_id,n); model_allowed(con,p,spec.model)
+            prev=latest_eval(con,p,agent_id,n)
+            if prev and prev["state"] in ("queued","running"):
+                if prev["state"]=="running" and prev["started"]+300<=now() and not con.execute("SELECT 1 FROM studio_eval_jobs WHERE tenant=? AND agent=? AND version=? AND seq=?",(p["tenant"],agent_id,n,prev["seq"])).fetchone():
+                    con.execute("UPDATE studio_evaluations SET state='failed' WHERE tenant=? AND agent=? AND version=? AND seq=?",(p["tenant"],agent_id,n,prev["seq"]))
+                else: fail(409,"Evaluation already queued or running")
+            if con.execute("SELECT count(*) AS n FROM studio_evaluations WHERE tenant=? AND state IN ('queued','running')",(p["tenant"],)).fetchone()["n"]>=10: fail(429,"Department evaluation queue full")
+            seq=prev["seq"]+1 if prev else 1
+            kr=knowledge_revision(con,p,aid)
+            con.execute("INSERT INTO studio_evaluations VALUES(?,?,?,?,?,?,?,?,?)",(p["tenant"],agent_id,n,seq,"queued",kr,"[]",p["id"],now()))
+            con.execute("INSERT INTO studio_eval_jobs(tenant,agent,version,seq,app) VALUES(?,?,?,?,?)",(p["tenant"],agent_id,n,seq,aid))
+            audit(con,p,"studio.evaluation_queued",agent_id)
+        return {"seq":seq,"state":"queued","knowledge_revision":kr}
+
+    def process_evaluation(worker):
+        require(worker,"tenant_admin")
+        t=worker["tenant"]; lease=uid()
+        with db.write(t) as con:
+            job=con.execute("""SELECT j.*,e.actor,e.results,e.knowledge_revision FROM studio_eval_jobs j JOIN studio_evaluations e
+                ON (j.tenant,j.agent,j.version,j.seq)=(e.tenant,e.agent,e.version,e.seq)
+                WHERE j.tenant=? AND e.state IN ('queued','running') AND j.lease_until<=? ORDER BY e.started,j.agent,j.seq LIMIT 1""",(t,now())).fetchone()
+            if not job: return {"status":"idle"}
+            key=(t,job["agent"],job["version"],job["seq"])
+            def reject(reason):
+                con.execute("UPDATE studio_evaluations SET state='failed' WHERE tenant=? AND agent=? AND version=? AND seq=?",key)
+                audit(con,worker,"studio.evaluation_"+reason,job["agent"])
+                return {"status":"failed"}
+            if job["attempts"]>=3: return reject("attempts_exhausted")
+            r=con.execute("SELECT id,tenant,role FROM identities WHERE tenant=? AND id=? AND (token_hash IS NOT NULL OR subject IS NOT NULL)",(t,job["actor"])).fetchone()
+            if not r: return reject("requester_revoked")
+            requester=dict(r)
+            try:
+                manage(requester); agent(con,requester,job["app"],job["agent"])
+                spec=version(con,requester,job["agent"],job["version"]); model_allowed(con,requester,spec.model)
+                if knowledge_revision(con,requester,job["app"])!=job["knowledge_revision"]: return reject("knowledge_changed")
+            except HTTPException: return reject("authorization_changed")
+            con.execute("UPDATE studio_eval_jobs SET lease=?,lease_until=?,attempts=attempts+1 WHERE tenant=? AND agent=? AND version=? AND seq=?",(lease,now()+180,*key))
+            con.execute("UPDATE studio_evaluations SET state='running' WHERE tenant=? AND agent=? AND version=? AND seq=?",key)
+        idx=job["cursor"];case=spec.tests[idx];results=json.loads(job["results"])
+        try:
+            outcome=ask(job["app"],case.question,spec,requester,job["knowledge_revision"])
+            sources=bool(outcome["sources"])
+            phrase=not case.answer_contains or case.answer_contains.casefold() in outcome["answer"].casefold()
+            results.append({"case":idx+1,"passed":sources==case.expect_sources and phrase,"sources":sources,"phrase_match":phrase})
+        except Exception:
+            # Unknown paid outcomes remain accounted for by existing FinOps reservations.
+            with db.write(t) as con:
+                con.execute("UPDATE studio_eval_jobs SET lease=NULL,lease_until=? WHERE tenant=? AND agent=? AND version=? AND seq=? AND lease=?",(now()+10,*key,lease))
+            return {"status":"retry"}
+        with db.write(t) as con:
+            if not con.execute("UPDATE studio_eval_jobs SET lease=NULL,lease_until=0,attempts=0,cursor=cursor+1 WHERE tenant=? AND agent=? AND version=? AND seq=? AND lease=? AND lease_until>=?",(*key,lease,now())).rowcount: return {"status":"lease_lost"}
+            changed=knowledge_revision(con,requester,job["app"])!=job["knowledge_revision"]
+            state="failed" if changed else ("passed" if all(r["passed"] for r in results) else "failed") if idx+1==len(spec.tests) else "queued"
+            con.execute("UPDATE studio_evaluations SET state=?,results=? WHERE tenant=? AND agent=? AND version=? AND seq=?",(state,json.dumps(results),*key))
+            audit(con,worker,"studio.evaluation."+state,job["agent"])
+        return {"status":state}
+
+    app.state.process_studio_evaluation=lambda token:process_evaluation(identity("Bearer "+token))
+
+    @app.get("/v1/studio/catalog")
+    def published_catalog(p=Depends(identity)):
+        with db.connect(p["tenant"]) as con:
+            rows=con.execute("""SELECT a.id,a.app,a.name,d.version,p.knowledge_revision,COALESCE(k.revision,0) AS current_revision,
+                x.name AS application FROM studio_agents a JOIN applications x ON (a.tenant,a.app)=(x.tenant,x.id)
+                JOIN studio_deployments d ON (a.tenant,a.id)=(d.tenant,d.agent)
+                LEFT JOIN studio_release_pins p ON (d.tenant,d.release_id)=(p.tenant,p.release_id)
+                LEFT JOIN studio_knowledge_revisions k ON (a.tenant,a.app)=(k.tenant,k.app)
+                WHERE a.tenant=? AND d.environment='production' ORDER BY a.id LIMIT 200""",(p["tenant"],)).fetchall()
+            result=[]
+            for r in rows:
+                try: app_exists(con,p,r["app"])
+                except HTTPException: continue
+                result.append({**dict(r),"ready":r["knowledge_revision"]==r["current_revision"]})
+            return result
+
     @app.post(prefix+"/{agent_id}/releases",status_code=201)
     def release(aid:str,agent_id:str,body:ReleaseIn,p=Depends(identity)):
         manage(p); rid=uid()
         with db.write(p["tenant"]) as con:
             agent(con,p,aid,agent_id)
-            validate_release(con,p,aid,agent_id,body)
+            ev=validate_release(con,p,aid,agent_id,body)
             if con.execute("SELECT 1 FROM studio_releases WHERE tenant=? AND agent=? AND environment=? AND state='pending'",(p["tenant"],agent_id,body.environment)).fetchone(): fail(409,"Pending release awaits review")
             con.execute("INSERT INTO studio_releases VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",(p["tenant"],agent_id,rid,body.environment,body.version,body.expected_revision,body.operation,"pending",p["id"],None,now(),None))
+            con.execute("INSERT INTO studio_release_pins VALUES(?,?,?,?)",(p["tenant"],rid,ev["knowledge_revision"],ev["seq"]))
             if body.environment!="production": deploy(con,p,agent_id,body,rid)
             else: audit(con,p,"studio.release_requested",rid)
         return {"id":rid,"state":"pending" if body.environment=="production" else "deployed"}
@@ -225,7 +310,9 @@ def register_studio(app,db,identity,require,app_exists,audit,model_allowed,ask,w
             if not requester: fail(409,"Release requester revoked")
             manage(dict(requester));app_exists(con,dict(requester),aid)
             release_body=ReleaseIn(version=r["version"],environment=r["environment"],expected_revision=r["expected_revision"],operation=r["operation"])
-            validate_release(con,p,aid,agent_id,release_body)
+            ev=validate_release(con,p,aid,agent_id,release_body)
+            pin=con.execute("SELECT knowledge_revision,evaluation_seq FROM studio_release_pins WHERE tenant=? AND release_id=?",(p["tenant"],rid)).fetchone()
+            if not pin or pin["knowledge_revision"]!=ev["knowledge_revision"] or pin["evaluation_seq"]!=ev["seq"]: fail(409,"Evaluation changed; reject and submit a new release")
             deploy(con,p,agent_id,release_body,rid)
             return {"id":rid,"state":"deployed"}
 
@@ -238,6 +325,8 @@ def register_studio(app,db,identity,require,app_exists,audit,model_allowed,ask,w
             if not active: fail(409,"No active deployment")
             n=active["version"]; spec=version(con,p,agent_id,n)
             model_allowed(con,p,spec.model)
+            pinned=active["knowledge_revision"]
+            if pinned is None or pinned!=knowledge_revision(con,p,aid): fail(409,"Deployment knowledge is stale; evaluate and refresh its release")
         if body.ticket_title:
             if spec.workflow!="ticket_proposal": fail(403,"Agent does not have ticket proposal capability")
             manage(p)
@@ -245,7 +334,7 @@ def register_studio(app,db,identity,require,app_exists,audit,model_allowed,ask,w
             if len(body.idempotency_key)<8: fail(400,"Ticket proposal requires an idempotency key")
         rid=uid(); start=time.monotonic(); status="failed"
         try:
-            result=workflow(aid,agent_id,n,body,spec,p) if body.ticket_title else ask(aid,body.question,spec,p)
+            result=workflow(aid,agent_id,n,body,spec,p,pinned) if body.ticket_title else ask(aid,body.question,spec,p,pinned)
             status="success"
             return {"run_id":rid,"version":n,"environment":body.environment,"result":result}
         finally:

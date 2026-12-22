@@ -44,6 +44,10 @@ CREATE TABLE IF NOT EXISTS studio_releases(tenant TEXT NOT NULL, agent TEXT NOT 
 CREATE INDEX IF NOT EXISTS studio_releases_agent ON studio_releases(tenant,agent,environment,created);
 CREATE TABLE IF NOT EXISTS studio_runs(tenant TEXT NOT NULL, agent TEXT NOT NULL, id TEXT NOT NULL, version INTEGER NOT NULL, environment TEXT NOT NULL, actor TEXT NOT NULL, status TEXT NOT NULL, latency_ms INTEGER NOT NULL, created BIGINT NOT NULL, PRIMARY KEY(tenant,id), FOREIGN KEY(tenant,agent,version) REFERENCES studio_versions(tenant,agent,version));
 CREATE INDEX IF NOT EXISTS studio_runs_agent ON studio_runs(tenant,agent,created);
+CREATE TABLE IF NOT EXISTS studio_release_pins(tenant TEXT NOT NULL, release_id TEXT NOT NULL, knowledge_revision BIGINT NOT NULL, evaluation_seq INTEGER NOT NULL, PRIMARY KEY(tenant,release_id), FOREIGN KEY(tenant,release_id) REFERENCES studio_releases(tenant,id));
+CREATE TABLE IF NOT EXISTS studio_eval_jobs(tenant TEXT NOT NULL, agent TEXT NOT NULL, version INTEGER NOT NULL, seq INTEGER NOT NULL, app TEXT NOT NULL, lease TEXT, lease_until BIGINT NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0, cursor INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(tenant,agent,version,seq), FOREIGN KEY(tenant,agent,version,seq) REFERENCES studio_evaluations(tenant,agent,version,seq), FOREIGN KEY(tenant,app) REFERENCES applications(tenant,id));
+CREATE INDEX IF NOT EXISTS studio_eval_jobs_claim ON studio_eval_jobs(tenant,lease_until);
+CREATE TABLE IF NOT EXISTS provider_circuits(group_key TEXT PRIMARY KEY REFERENCES provider_admission(group_key), failures INTEGER NOT NULL DEFAULT 0, open_until BIGINT NOT NULL DEFAULT 0, probe_lease TEXT);
 """
 class Database:
     def __init__(self, path):

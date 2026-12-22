@@ -27,6 +27,7 @@ from langsmith import tracing_context
 from contextlib import asynccontextmanager
 from fastapi.responses import JSONResponse
 from .auth import OIDCVerifier
+from .browser_sso import browser_config, csp_connect
 from .provider import ModelProvider, ProviderError, grounded_messages
 from .studio import register_studio
 from .retrieval import retrieve, chunks, Embedder, hybrid_search
@@ -87,6 +88,7 @@ class StudioWorkflowIn(WorkflowIn):
     agent_instructions: str = Field(max_length=2000)
     max_tokens: int = Field(ge=32,le=2048)
     agent_version: int = Field(ge=1)
+    knowledge_revision: int | None = Field(default=None,ge=0)
 
 class ActionIn(BaseModel):
     title: str = Field(min_length=1,max_length=200)
@@ -100,6 +102,7 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
     limiter=DistributedLimiter(db)
     notifier=QueueNotifier()
     verifier = verifier or OIDCVerifier.from_env()
+    sso=browser_config(verifier)
     mode=os.getenv("APP_ACCESS_MODE","tenant")
     if mode not in ("tenant","explicit"): raise ValueError("Invalid APP_ACCESS_MODE")
     strict_apps = mode == "explicit"
@@ -163,9 +166,9 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
         if warning: finops_events.labels("budget_warning").inc()
         return eid
 
-    def settle_paid(p,eid,operation,inputs=None,outputs=None):
+    def settle_paid(p,eid,operation,inputs=None,outputs=None,success=True):
         if not eid: return
-        limiter.release(eid)
+        limiter.release(eid,success)
         settled=finops.settle(p["tenant"],eid,inputs,outputs)
         if settled:
             finops_events.labels(settled["state"]).inc()
@@ -185,7 +188,7 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
         try:
             vectors,tokens=embedder.encode_with_usage(texts)
         except Exception:
-            settle_paid(p,eid,operation)
+            settle_paid(p,eid,operation,success=False)
             raise
         settle_paid(p,eid,operation,tokens,0 if tokens is not None else None)
         return vectors
@@ -242,7 +245,10 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
 
     @app.get("/", include_in_schema=False)
     def portal():
-        return FileResponse(Path(__file__).with_name("studio.html"),headers={"Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'","Cache-Control":"no-store"})
+        return FileResponse(Path(__file__).with_name("studio.html"),headers={"Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self'; connect-src "+csp_connect(sso)+"; object-src 'none'; base-uri 'none'; frame-ancestors 'none'","Cache-Control":"no-store"})
+
+    @app.get("/v1/studio/sso-config")
+    def studio_sso_config(): return sso
 
     @app.get("/workspace", include_in_schema=False)
     def legacy_portal():
@@ -516,10 +522,16 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
                     fail(403,"Use a deployed production agent")
         return execute_query(aid,body,p)
 
-    def execute_query(aid,body,p,agent_instructions=""):
+    def check_knowledge(con,p,aid,expected):
+        if expected is None: return
+        row=con.execute("SELECT revision FROM studio_knowledge_revisions WHERE tenant=? AND app=?",(p["tenant"],aid)).fetchone()
+        if (row["revision"] if row else 0)!=expected: fail(409,"Deployment knowledge changed; refresh release")
+
+    def execute_query(aid,body,p,agent_instructions="",knowledge_revision=None):
         today=datetime.now(timezone.utc).date().isoformat()
         with db.connect(p["tenant"]) as con:
             app_exists(con,p,aid)
+            check_knowledge(con,p,aid,knowledge_revision)
             policy=get_policy(con,p)
             if body.model!="local-evidence" and (not policy["external_allowed"] or body.model not in policy["allowed_models"]): fail(403,"Model not permitted for tenant")
             embedder=embedding_for(policy)
@@ -536,12 +548,14 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
         except (ValueError,httpx.HTTPError,KeyError,TypeError): fail(503,"Embedding provider unavailable")
         with db.connect(p["tenant"]) as con:
             app_exists(con,p,aid)
+            check_knowledge(con,p,aid,knowledge_revision)
             evidence=hybrid_search(con,p["tenant"],aid,body.question,vector,embedder.model,is_pg)
             if not evidence and not is_pg:
                 evidence=retrieve(con.execute("SELECT id,title,body FROM documents WHERE tenant=? AND app=? ORDER BY id LIMIT 200",(p["tenant"],aid)),body.question)
         cost_event=None
         with db.write(p["tenant"]) as con:
             app_exists(con,p,aid)
+            check_knowledge(con,p,aid,knowledge_revision)
             # Recheck external model permission before inference (policy may have changed).
             current_policy=get_policy(con,p)
             if body.model!="local-evidence" and (not current_policy["external_allowed"] or body.model not in current_policy["allowed_models"]):
@@ -569,7 +583,7 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
                 completion=None
                 answer=provider.answer(body.question,evidence,body.max_tokens)
         except ProviderError:
-            settle_paid(p,cost_event,"inference")
+            settle_paid(p,cost_event,"inference",success=False)
             model_latency.labels("failed").observe(time.monotonic()-inference_clock)
             metadata_tracer.emit(current_policy,inference_started,len(evidence),0,0,False)
             with db.write(p["tenant"]) as con: audit(con,p,"query.provider_failed",aid)
@@ -629,9 +643,13 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
 
     @app.post("/v1/apps/{aid}/actions",status_code=201)
     def request_action(aid:str,body:ActionIn,p=Depends(identity)):
+        return create_action(aid,body,p)
+
+    def create_action(aid,body,p,knowledge_revision=None):
         require(p,"tenant_admin","developer")
         with db.write(p["tenant"]) as con:
             app_exists(con,p,aid)
+            check_knowledge(con,p,aid,knowledge_revision)
             old=con.execute("SELECT id,payload,requester,state FROM approvals WHERE tenant=? AND app=? AND idem=?",(p["tenant"],aid,body.idempotency_key)).fetchone()
             if old:
                 if old["payload"]!=body.title or old["requester"]!=p["id"]: fail(409,"Conflicting idempotency key")
@@ -657,8 +675,8 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
                     fail(409,"Workflow lease lost")
         def propose(title):
             # Same stable approval key across recovery attempts. Approval is never automatic.
-            return request_action(aid,ActionIn(title=title,idempotency_key="workflow-"+wid),p)
-        graph=build_workflow(lambda question:execute_query(aid,QueryIn(question=question,model=body.model,max_tokens=getattr(body,"max_tokens",512)),p,getattr(body,"agent_instructions","")),propose,save_checkpoint)
+            return create_action(aid,ActionIn(title=title,idempotency_key="workflow-"+wid),p,getattr(body,"knowledge_revision",None))
+        graph=build_workflow(lambda question:execute_query(aid,QueryIn(question=question,model=body.model,max_tokens=getattr(body,"max_tokens",512)),p,getattr(body,"agent_instructions",""),getattr(body,"knowledge_revision",None)),propose,save_checkpoint)
         try:
             with tracing_context(enabled=False):
                 output=graph.invoke({"question":body.question,"ticket_title":body.ticket_title,**json.loads(checkpoint["checkpoint"])},config={"recursion_limit":8})
@@ -803,12 +821,12 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
         if model not in getattr(provider,"routes",{"local-evidence":{}}): fail(400,"Unknown model")
         if model!="local-evidence" and (not policy["external_allowed"] or model not in policy["allowed_models"]): fail(403,"Model not permitted for tenant")
 
-    def studio_ask(aid,question,spec,p):
-        return execute_query(aid,QueryIn(question=question,model=spec.model,max_tokens=spec.max_tokens),p,spec.instructions)
+    def studio_ask(aid,question,spec,p,knowledge_revision=None):
+        return execute_query(aid,QueryIn(question=question,model=spec.model,max_tokens=spec.max_tokens),p,spec.instructions,knowledge_revision)
 
-    def studio_workflow(aid,agent_id,n,body,spec,p):
+    def studio_workflow(aid,agent_id,n,body,spec,p,knowledge_revision=None):
         key="studio-"+digest(agent_id+":"+body.environment+":"+body.idempotency_key)
-        return start_workflow(aid,StudioWorkflowIn(question=body.question,ticket_title=body.ticket_title,idempotency_key=key,model=spec.model,agent_instructions=spec.instructions,max_tokens=spec.max_tokens,agent_version=n),p)
+        return start_workflow(aid,StudioWorkflowIn(question=body.question,ticket_title=body.ticket_title,idempotency_key=key,model=spec.model,agent_instructions=spec.instructions,max_tokens=spec.max_tokens,agent_version=n,knowledge_revision=knowledge_revision),p)
 
     register_studio(app,db,identity,require,app_exists,audit,studio_model_allowed,studio_ask,studio_workflow)
     app.add_middleware(AdmissionGuard,max_active=int(os.getenv("MAX_ACTIVE_REQUESTS","64")),

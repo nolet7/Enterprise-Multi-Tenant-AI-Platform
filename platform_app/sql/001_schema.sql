@@ -199,3 +199,18 @@ ALTER TABLE studio_runs FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS tenant_scope ON studio_runs;
 CREATE POLICY tenant_scope ON studio_runs USING (tenant=current_setting('app.tenant',true)) WITH CHECK (tenant=current_setting('app.tenant',true));
 REVOKE ALL ON studio_runs FROM PUBLIC;
+
+CREATE TABLE IF NOT EXISTS studio_release_pins(tenant TEXT NOT NULL, release_id TEXT NOT NULL, knowledge_revision BIGINT NOT NULL, evaluation_seq INTEGER NOT NULL, PRIMARY KEY(tenant,release_id), FOREIGN KEY(tenant,release_id) REFERENCES studio_releases(tenant,id));
+CREATE TABLE IF NOT EXISTS studio_eval_jobs(tenant TEXT NOT NULL, agent TEXT NOT NULL, version INTEGER NOT NULL, seq INTEGER NOT NULL, app TEXT NOT NULL, lease TEXT, lease_until BIGINT NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0, cursor INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(tenant,agent,version,seq), FOREIGN KEY(tenant,agent,version,seq) REFERENCES studio_evaluations(tenant,agent,version,seq), FOREIGN KEY(tenant,app) REFERENCES applications(tenant,id));
+CREATE INDEX IF NOT EXISTS studio_eval_jobs_claim ON studio_eval_jobs(tenant,lease_until);
+CREATE TABLE IF NOT EXISTS provider_circuits(group_key TEXT PRIMARY KEY REFERENCES provider_admission(group_key), failures INTEGER NOT NULL DEFAULT 0, open_until BIGINT NOT NULL DEFAULT 0, probe_lease TEXT);
+ALTER TABLE studio_release_pins ENABLE ROW LEVEL SECURITY;
+ALTER TABLE studio_release_pins FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_scope ON studio_release_pins;
+CREATE POLICY tenant_scope ON studio_release_pins USING (tenant=current_setting('app.tenant',true)) WITH CHECK (tenant=current_setting('app.tenant',true));
+REVOKE ALL ON studio_release_pins FROM PUBLIC;
+ALTER TABLE studio_eval_jobs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE studio_eval_jobs FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_scope ON studio_eval_jobs;
+CREATE POLICY tenant_scope ON studio_eval_jobs USING (tenant=current_setting('app.tenant',true)) WITH CHECK (tenant=current_setting('app.tenant',true));
+REVOKE ALL ON studio_eval_jobs FROM PUBLIC;
