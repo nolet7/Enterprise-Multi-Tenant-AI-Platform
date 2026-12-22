@@ -58,3 +58,6 @@ See [enterprise-scale review and capacity gates](docs/enterprise-scale-review.md
 
 ### FinOps and cloud cost governance
 The platform includes a tenant/application external-AI cost ledger, versioned rate cards, admission budgets, unresolved charge holds, invoice reconciliation, tenant portal cost view, Grafana dashboard and alert rules. See [FinOps setup and requirements coverage](docs/finops.md) for strict mode, synthetic configuration examples, separate cloud invoice reporting and production acceptance gaps.
+
+### Resilience and enterprise operations
+[Enterprise resilience release and operations runbook](docs/enterprise-resilience.md): shared provider admission, tenant-filtered Pub/Sub with dedicated workers, durable LangGraph checkpoints and approved-action outbox, scheduled cloud/invoice FinOps reporting, two-replica load scenarios, and isolated database restore drill. Cloud resources and optional configurations must be provisioned and verified in a sandbox before production.

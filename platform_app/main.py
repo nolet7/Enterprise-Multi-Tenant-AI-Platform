@@ -19,6 +19,8 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from .db import open_database, DatabaseBusy
 from .guard import AdmissionGuard
+from .distributed import DistributedLimiter, RateDenied
+from .queue_notify import QueueNotifier
 from .finops import FinOps, FinanceError, TENANT_SCOPE
 from .ai_telemetry import MetadataTracer, TRACE_PERMISSION
 from langsmith import tracing_context
@@ -62,6 +64,8 @@ class AppIn(BaseModel):
 class DocIn(BaseModel):
     title: str = Field(min_length=1,max_length=200)
     text: str = Field(min_length=1,max_length=50000)
+class BatchIn(BaseModel):
+    documents: list[DocIn] = Field(min_length=1,max_length=10)
 class QueryIn(BaseModel):
     question: str = Field(min_length=1,max_length=2000)
     max_tokens: int = Field(default=512,ge=32,le=2048)
@@ -87,6 +91,8 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
     bootstrap = bootstrap if bootstrap is not None else os.getenv("BOOTSTRAP_TOKEN","")
     provider = provider or ModelProvider()
     finops=FinOps(db)
+    limiter=DistributedLimiter(db)
+    notifier=QueueNotifier()
     verifier = verifier or OIDCVerifier.from_env()
     mode=os.getenv("APP_ACCESS_MODE","tenant")
     if mode not in ("tenant","explicit"): raise ValueError("Invalid APP_ACCESS_MODE")
@@ -110,6 +116,11 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
     rejected=Counter("platform_admission_rejections_total","Requests rejected before application dispatch",["status"],registry=registry)
     finops_events=Counter("platform_finops_events_total","FinOps operational events (not invoice totals)",["outcome"],registry=registry)
     estimated_cost=Counter("platform_finops_estimated_usd_total","Provider usage estimated USD, process counter",["operation"],registry=registry)
+    distributed_denials=Counter("platform_distributed_rate_denials_total","Shared provider and tenant paid admission denials",registry=registry)
+    @app.exception_handler(RateDenied)
+    async def rate_denied(_request, exc):
+        distributed_denials.inc()
+        return JSONResponse({"detail":str(exc)},status_code=429,headers={"Retry-After":"60"})
     @app.exception_handler(FinanceError)
     async def finance_error(_request,exc):
         return JSONResponse({"detail":exc.message},status_code=exc.status)
@@ -140,11 +151,15 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
         except FinanceError as exc:
             finops_events.labels("budget_denied" if exc.status==429 else "configuration_denied").inc()
             raise
+        # Shared pool by provider type (not tenant or route alias). Operators may
+        # group independently contracted accounts in a future configuration.
+        limiter.acquire(con,p["tenant"],provider_type,eid,inputs+outputs)
         if warning: finops_events.labels("budget_warning").inc()
         return eid
 
     def settle_paid(p,eid,operation,inputs=None,outputs=None):
         if not eid: return
+        limiter.release(eid)
         settled=finops.settle(p["tenant"],eid,inputs,outputs)
         if settled:
             finops_events.labels(settled["state"]).inc()
@@ -383,17 +398,26 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
         if not text.strip() or len(text)>50000: fail(400,"Extracted text is empty or exceeds limit")
         return ingest(aid,DocIn(title=body.title,text=text),p)
 
-    @app.post("/v1/apps/{aid}/ingestion-jobs",status_code=202)
-    def queue_ingest(aid:str,body:DocIn,p=Depends(identity)):
+    def enqueue_documents(aid,docs,p):
         require(p,"tenant_admin","developer")
-        jid=uid()
+        ids=[uid() for _ in docs]
         with db.write(p["tenant"]) as con:
             app_exists(con,p,aid)
             active=con.execute("SELECT count(*) AS n FROM ingestion_jobs WHERE tenant=? AND status IN ('queued','running')",(p["tenant"],)).fetchone()["n"]
-            if active>=100: fail(429,"Ingestion queue full")
-            con.execute("INSERT INTO ingestion_jobs(tenant,app,id,requester,title,body,status) VALUES(?,?,?,?,?,?,'queued')",(p["tenant"],aid,jid,p["id"],body.title,body.text))
-            audit(con,p,"ingestion.queued",jid)
-        return {"id":jid,"status":"queued"}
+            if active+len(docs)>100: fail(429,"Ingestion queue full")
+            for jid,body in zip(ids,docs):
+                con.execute("INSERT INTO ingestion_jobs(tenant,app,id,requester,title,body,status) VALUES(?,?,?,?,?,?,'queued')",(p["tenant"],aid,jid,p["id"],body.title,body.text))
+                audit(con,p,"ingestion.queued",jid)
+        for jid in ids: notifier.notify(p["tenant"],jid)
+        return [{"id":jid,"status":"queued"} for jid in ids]
+
+    @app.post("/v1/apps/{aid}/ingestion-jobs",status_code=202)
+    def queue_ingest(aid:str,body:DocIn,p=Depends(identity)):
+        return enqueue_documents(aid,[body],p)[0]
+
+    @app.post("/v1/apps/{aid}/ingestion-batches",status_code=202)
+    def queue_batch(aid:str,body:BatchIn,p=Depends(identity)):
+        return {"jobs":enqueue_documents(aid,body.documents,p)}
 
     @app.get("/v1/ingestion-jobs")
     def ingestion_jobs(p=Depends(identity)):
@@ -403,26 +427,36 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
                 return [dict(r) for r in con.execute("SELECT j.id,j.app,j.title,j.status,j.attempts,j.document_id FROM ingestion_jobs j JOIN application_grants g ON (j.tenant,j.app)=(g.tenant,g.app) WHERE j.tenant=? AND g.identity=? ORDER BY j.id LIMIT 200",(p["tenant"],p["id"]))]
             return [dict(r) for r in con.execute("SELECT id,app,title,status,attempts,document_id FROM ingestion_jobs WHERE tenant=? ORDER BY id LIMIT 200",(p["tenant"],))]
 
-    @app.post("/v1/ingestion-jobs/process")
-    def process_ingestion(p=Depends(identity)):
+    def process_ingestion(p,job_id=None):
         require(p,"tenant_admin")
         now=int(time.time()); lease=uid()
         with db.write(p["tenant"]) as con:
             con.execute("UPDATE ingestion_jobs SET status='failed',body='' WHERE tenant=? AND status='running' AND lease_until<? AND attempts>=3",(p["tenant"],now))
-            row=con.execute("SELECT * FROM ingestion_jobs WHERE tenant=? AND attempts<3 AND (status='queued' OR (status='running' AND lease_until<?)) ORDER BY id LIMIT 1",(p["tenant"],now)).fetchone()
+            row=con.execute("SELECT * FROM ingestion_jobs WHERE tenant=? AND attempts<3 AND (status IN ('queued','running') AND lease_until<=?)"+(" AND id=?" if job_id else "")+" ORDER BY id LIMIT 1",(p["tenant"],now,job_id) if job_id else (p["tenant"],now)).fetchone()
             if not row: return {"status":"idle"}
             con.execute("UPDATE ingestion_jobs SET status='running',attempts=attempts+1,lease_until=?,lease_token=? WHERE tenant=? AND id=?",(now+120,lease,p["tenant"],row["id"]))
         try:
-            result=ingest(row["app"],DocIn(title=row["title"],text=row["body"]),p)
+            with db.connect(p["tenant"]) as con:
+                requester=con.execute("SELECT id,tenant,role FROM identities WHERE tenant=? AND id=?",(p["tenant"],row["requester"])).fetchone()
+                if not requester: fail(403,"Requester revoked")
+            result=ingest(row["app"],DocIn(title=row["title"],text=row["body"]),dict(requester))
         except Exception:
             with db.write(p["tenant"]) as con:
-                con.execute("UPDATE ingestion_jobs SET status=CASE WHEN attempts>=3 THEN 'failed' ELSE 'queued' END, body=CASE WHEN attempts>=3 THEN '' ELSE body END WHERE tenant=? AND id=? AND lease_token=?",(p["tenant"],row["id"],lease))
+                con.execute("UPDATE ingestion_jobs SET status=CASE WHEN attempts>=3 THEN 'failed' ELSE 'queued' END, body=CASE WHEN attempts>=3 THEN '' ELSE body END,lease_until=? WHERE tenant=? AND id=? AND lease_token=?",(int(time.time())+min(300,2**(row["attempts"]+1)*5),p["tenant"],row["id"],lease))
                 audit(con,p,"ingestion.failed_attempt",row["id"])
             return {"id":row["id"],"status":"retry_or_failed"}
         with db.write(p["tenant"]) as con:
-            con.execute("UPDATE ingestion_jobs SET status='completed',document_id=?,body='' WHERE tenant=? AND id=? AND lease_token=?",(result["id"],p["tenant"],row["id"],lease))
+            if not con.execute("UPDATE ingestion_jobs SET status='completed',document_id=?,body='' WHERE tenant=? AND id=? AND lease_token=?",(result["id"],p["tenant"],row["id"],lease)).rowcount: return {"id":row["id"],"status":"lease_lost"}
             audit(con,p,"ingestion.completed",row["id"])
         return {"id":row["id"],"status":"completed","document_id":result["id"]}
+
+    @app.post("/v1/ingestion-jobs/process")
+    def process_ingestion_http(p=Depends(identity)):
+        if os.getenv("INGESTION_WORKER_ONLY","0")=="1": fail(403,"Dedicated worker required")
+        return process_ingestion(p)
+
+    app.state.process_ingestion=lambda token,job=None:process_ingestion(identity("Bearer "+token),job)
+    app.state.close_worker=lambda: (metadata_tracer.close(),db.close() if hasattr(db,"close") else None)
 
     @app.get("/v1/apps/{aid}/documents")
     def list_docs(aid:str,after:str="",limit:int=100,p=Depends(identity)):
@@ -567,6 +601,40 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
             audit(con,p,"action.requested",rid)
         return {"id":rid,"state":"pending"}
 
+    def execute_workflow(wid,aid,body,p):
+        lease=uid(); now=int(time.time())
+        with db.write(p["tenant"]) as con:
+            app_exists(con,p,aid)
+            r=con.execute("SELECT state,result FROM workflow_runs WHERE tenant=? AND id=?",(p["tenant"],wid)).fetchone()
+            checkpoint=con.execute("SELECT * FROM workflow_checkpoints WHERE tenant=? AND run_id=?",(p["tenant"],wid)).fetchone()
+            if not checkpoint or r["state"] not in ("queued","running","failed") or checkpoint["attempts"]>=3 or (checkpoint["lease"] and checkpoint["lease_until"]>now):
+                return {"id":wid,"state":r["state"],"result":json.loads(r["result"]).get("output")}
+            con.execute("UPDATE workflow_checkpoints SET lease=?,lease_until=?,attempts=attempts+1 WHERE tenant=? AND run_id=?",(lease,now+300,p["tenant"],wid))
+            con.execute("UPDATE workflow_runs SET state='running' WHERE tenant=? AND id=?",(p["tenant"],wid))
+        def save_checkpoint(data):
+            with db.write(p["tenant"]) as con:
+                if not con.execute("UPDATE workflow_checkpoints SET checkpoint=? WHERE tenant=? AND run_id=? AND lease=? AND lease_until>=?",(json.dumps(data),p["tenant"],wid,lease,int(time.time()))).rowcount:
+                    fail(409,"Workflow lease lost")
+        def propose(title):
+            # Same stable approval key across recovery attempts. Approval is never automatic.
+            return request_action(aid,ActionIn(title=title,idempotency_key="workflow-"+wid),p)
+        graph=build_workflow(lambda question:query(aid,QueryIn(question=question,model=body.model),p),propose,save_checkpoint)
+        try:
+            with tracing_context(enabled=False):
+                output=graph.invoke({"question":body.question,"ticket_title":body.ticket_title,**json.loads(checkpoint["checkpoint"])},config={"recursion_limit":8})
+            state=output["status"]
+        except Exception:
+            with db.write(p["tenant"]) as con:
+                if con.execute("UPDATE workflow_checkpoints SET lease=NULL,lease_until=0 WHERE tenant=? AND run_id=? AND lease=?",(p["tenant"],wid,lease)).rowcount:
+                    con.execute("UPDATE workflow_runs SET state='failed' WHERE tenant=? AND id=?",(p["tenant"],wid))
+            raise
+        with db.write(p["tenant"]) as con:
+            if not con.execute("UPDATE workflow_checkpoints SET lease=NULL,lease_until=0 WHERE tenant=? AND run_id=? AND lease=? AND lease_until>=?",(p["tenant"],wid,lease,int(time.time()))).rowcount:
+                fail(409,"Workflow lease lost")
+            con.execute("UPDATE workflow_runs SET state=?,result=? WHERE tenant=? AND id=?",(state,json.dumps({"signature":digest(body.model_dump_json()),"output":output}),p["tenant"],wid))
+            audit(con,p,"workflow."+state,wid)
+        return {"id":wid,"state":state,"result":output}
+
     @app.post("/v1/apps/{aid}/workflows",status_code=201)
     def run_workflow(aid:str,body:WorkflowIn,p=Depends(identity)):
         require(p,"tenant_admin","developer")
@@ -575,24 +643,34 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
             app_exists(con,p,aid)
             old=con.execute("SELECT id,requester,state,result FROM workflow_runs WHERE tenant=? AND app=? AND idempotency=?",(p["tenant"],aid,body.idempotency_key)).fetchone()
             if old:
-                content=json.loads(old["result"])
-                if old["requester"]!=p["id"] or content.get("signature")!=signature: fail(409,"Conflicting workflow key")
-                return {"id":old["id"],"state":old["state"],"result":content.get("output")}
-            wid=uid()
-            con.execute("INSERT INTO workflow_runs VALUES(?,?,?,?,?,?,?)",(p["tenant"],aid,wid,p["id"],"running",json.dumps({"signature":signature}),body.idempotency_key))
-        graph=build_workflow(lambda question:query(aid,QueryIn(question=question,model=body.model),p),
-            lambda title:request_action(aid,ActionIn(title=title,idempotency_key="workflow-"+wid),p))
-        try:
-            with tracing_context(enabled=False):
-                output=graph.invoke({"question":body.question,"ticket_title":body.ticket_title},config={"recursion_limit":8})
-            state=output["status"]
-        except Exception:
-            with db.write(p["tenant"]) as con: con.execute("UPDATE workflow_runs SET state='failed' WHERE tenant=? AND id=?",(p["tenant"],wid))
-            raise
-        with db.write(p["tenant"]) as con:
-            con.execute("UPDATE workflow_runs SET state=?,result=? WHERE tenant=? AND id=?",(state,json.dumps({"signature":signature,"output":output}),p["tenant"],wid))
-            audit(con,p,"workflow."+state,wid)
-        return {"id":wid,"state":state,"result":output}
+                if old["requester"]!=p["id"] or json.loads(old["result"]).get("signature")!=signature: fail(409,"Conflicting workflow key")
+                wid=old["id"]
+            else:
+                wid=uid()
+                con.execute("INSERT INTO workflow_runs VALUES(?,?,?,?,?,?,?)",(p["tenant"],aid,wid,p["id"],"queued",json.dumps({"signature":signature}),body.idempotency_key))
+                con.execute("INSERT INTO workflow_checkpoints(tenant,run_id,body) VALUES(?,?,?)",(p["tenant"],wid,body.model_dump_json()))
+        return execute_workflow(wid,aid,body,p)
+
+    def recover_workflow(worker):
+        require(worker,"tenant_admin")
+        with db.connect(worker["tenant"]) as con:
+            r=con.execute("""SELECT w.id,w.app,w.requester,c.body FROM workflow_runs w JOIN workflow_checkpoints c ON (w.tenant,w.id)=(c.tenant,c.run_id)
+                WHERE w.tenant=? AND w.state IN ('queued','running','failed') AND c.attempts<3 AND c.lease_until<=? ORDER BY w.id LIMIT 1""",(worker["tenant"],int(time.time()))).fetchone()
+            if not r: return {"status":"idle"}
+            requester=con.execute("SELECT id,tenant,role FROM identities WHERE tenant=? AND id=?",(worker["tenant"],r["requester"])).fetchone()
+            if requester:
+                try:
+                    require(dict(requester),"tenant_admin","developer")
+                    app_exists(con,dict(requester),r["app"])
+                except HTTPException: requester=None
+        if not requester:
+            with db.write(worker["tenant"]) as con:
+                con.execute("UPDATE workflow_checkpoints SET attempts=3 WHERE tenant=? AND run_id=? AND lease_until<=?",(worker["tenant"],r["id"],int(time.time())))
+                con.execute("UPDATE workflow_runs SET state='failed' WHERE tenant=? AND id=? AND state IN ('queued','running','failed')",(worker["tenant"],r["id"]))
+            return {"status":"revoked"}
+        return execute_workflow(r["id"],r["app"],WorkflowIn.model_validate_json(r["body"]),dict(requester))
+
+    app.state.recover_workflow=lambda token:recover_workflow(identity("Bearer "+token))
 
     @app.get("/v1/workflows/{wid}")
     def get_workflow(wid:str,p=Depends(identity)):
@@ -610,6 +688,39 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
                 return [dict(r) for r in con.execute("SELECT a.id,a.app,a.action,a.payload,a.state,a.requester,a.approver,a.expires FROM approvals a JOIN application_grants g ON (a.tenant,a.app)=(g.tenant,g.app) WHERE a.tenant=? AND g.identity=? AND a.id>? ORDER BY a.id LIMIT ?",(p["tenant"],p["id"],after,limit))]
             return [dict(r) for r in con.execute("SELECT id,app,action,payload,state,requester,approver,expires FROM approvals WHERE tenant=? AND id>? ORDER BY id LIMIT ?",(p["tenant"],after,limit))]
 
+    def deliver_action(worker):
+        require(worker,"tenant_admin")
+        endpoint=os.getenv("TICKET_CONNECTOR_URL","")
+        if not endpoint: return {"status":"idle"}
+        if not endpoint.startswith("https://"): raise ValueError("Connector requires HTTPS")
+        now=int(time.time()); lease=uid()
+        with db.write(worker["tenant"]) as con:
+            con.execute("UPDATE action_outbox SET state='failed' WHERE tenant=? AND state='sending' AND lease_until<=? AND attempts>=5",(worker["tenant"],now))
+            r=con.execute("SELECT * FROM action_outbox WHERE tenant=? AND attempts<5 AND (state='pending' OR (state='sending' AND lease_until<=?)) AND lease_until<=? ORDER BY id LIMIT 1",(worker["tenant"],now,now)).fetchone()
+            if not r: return {"status":"idle"}
+            con.execute("UPDATE action_outbox SET state='sending',attempts=attempts+1,lease=?,lease_until=? WHERE tenant=? AND id=?",(lease,now+120,worker["tenant"],r["id"]))
+        try:
+            with httpx.Client(timeout=15,follow_redirects=False,trust_env=False) as client:
+                response=client.post(endpoint,json=json.loads(r["payload"]),headers={"Authorization":"Bearer "+os.getenv("TICKET_CONNECTOR_TOKEN",""),"Idempotency-Key":worker["tenant"]+":"+r["id"]})
+                response.raise_for_status()
+            state="delivered"
+        except Exception:
+            state="failed" if r["attempts"]+1>=5 else "pending"
+        with db.write(worker["tenant"]) as con:
+            if con.execute("UPDATE action_outbox SET state=?,lease=NULL,lease_until=? WHERE tenant=? AND id=? AND lease=?",(state,0 if state!="pending" else int(time.time())+min(300,2**(r["attempts"]+1)*5),worker["tenant"],r["id"],lease)).rowcount:
+                audit(con,worker,"outbox."+state,r["id"])
+        return {"id":r["id"],"status":state}
+
+    app.state.deliver_action=lambda token:deliver_action(identity("Bearer "+token))
+
+    @app.get("/v1/actions/{rid}/delivery")
+    def delivery_status(rid:str,p=Depends(identity)):
+        with db.connect(p["tenant"]) as con:
+            r=con.execute("SELECT id,app,state,attempts FROM action_outbox WHERE tenant=? AND id=?",(p["tenant"],rid)).fetchone()
+            if not r: fail(404,"Delivery not found")
+            app_exists(con,p,r["app"])
+            return dict(r)
+
     @app.post("/v1/actions/{rid}/approve")
     def approve(rid:str,p=Depends(identity)):
         require(p,"tenant_admin")
@@ -622,6 +733,8 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
             # Same transaction makes the synthetic side effect and state change atomic.
             con.execute("INSERT INTO tickets VALUES(?,?,?,?)",(p["tenant"],r["app"],rid,r["payload"]))
             con.execute("UPDATE approvals SET state='executed',approver=? WHERE tenant=? AND id=?",(p["id"],p["tenant"],rid))
+            if os.getenv("TICKET_CONNECTOR_URL"):
+                con.execute("INSERT INTO action_outbox(tenant,id,app,payload,state) VALUES(?,?,?,?,'pending')",(p["tenant"],rid,r["app"],json.dumps({"tenant_id":p["tenant"],"ticket_id":rid,"title":r["payload"]})))
             audit(con,p,"action.approved_and_executed",rid)
         return {"id":rid,"state":"executed","ticket_id":rid}
 

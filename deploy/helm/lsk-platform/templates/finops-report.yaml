@@ -1,0 +1,37 @@
+{{- if .Values.finopsReport.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ .Release.Name }}-finops-report
+spec:
+  schedule: {{ .Values.finopsReport.schedule | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 600
+      template:
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ .Values.finopsReport.serviceAccount }}
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: report
+              image: {{ include "lsk.image" . | quote }}
+              command: ["python","-m","scripts.finops_report_job"]
+              envFrom:
+                - configMapRef:
+                    name: {{ .Values.finopsReport.configMap }}
+              resources:
+                requests: {cpu: 100m, memory: 128Mi}
+                limits: {cpu: "1", memory: 512Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: [ALL]
+{{- end }}

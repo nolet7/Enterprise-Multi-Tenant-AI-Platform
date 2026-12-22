@@ -1,0 +1,91 @@
+{{- range $slug, $worker := .Values.ingestion.workers }}
+{{- if not $.Values.cloudSql.enabled }}
+{{- fail "Dedicated ingestion workers require cloudSql.enabled" }}
+{{- end }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: lsk-worker-{{ $slug }}
+  annotations:
+    iam.gke.io/gcp-service-account: {{ required "worker serviceAccount email required" $worker.serviceAccount | quote }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lsk-worker-{{ $slug }}
+spec:
+  selector:
+    matchLabels:
+      app: lsk-worker-{{ $slug }}
+  template:
+    metadata:
+      labels:
+        app: lsk-worker-{{ $slug }}
+      annotations:
+        checksum/scale: {{ include (print $.Template.BasePath "/scale-config.yaml") $ | sha256sum }}
+    spec:
+      serviceAccountName: lsk-worker-{{ $slug }}
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        {{- include "lsk.cloudSqlProxy" $ | nindent 8 }}
+      containers:
+        - name: worker
+          image: {{ include "lsk.image" $ | quote }}
+          command: ["python","-m","scripts.ingestion_worker"]
+          envFrom:
+            - configMapRef:
+                name: {{ $.Release.Name }}-scale
+            {{- with $.Values.extraEnvFrom }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.existingSecret }}
+                  key: database-url
+            - name: PLATFORM_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "worker tokenSecret required" $worker.tokenSecret }}
+                  key: token
+            - name: INGESTION_SUBSCRIPTION
+              value: {{ required "worker subscription required" $worker.subscription | quote }}
+            - name: BOOTSTRAP_TOKEN
+              value: ""
+            - name: INGESTION_TOPIC
+              value: ""
+          resources:
+            requests: {cpu: 250m, memory: 256Mi}
+            limits: {cpu: "1", memory: 768Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: lsk-worker-{{ $slug }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: lsk-worker-{{ $slug }}
+  minReplicas: {{ $worker.minReplicas | default 1 }}
+  maxReplicas: {{ $worker.maxReplicas | default 4 }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+{{- end }}

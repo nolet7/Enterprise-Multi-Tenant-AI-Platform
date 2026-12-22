@@ -48,3 +48,16 @@ scale:
   dbPoolMax: 8
   maxActiveRequests: 64
   modelMaxConcurrent: 12
+  providerRpm: 120
+  providerTpm: 1000000
+  providerConcurrency: 24
+  tenantPaidRpm: 60
+ingestion:
+  topic: ""
+  workerOnly: false
+  workers: {}
+finopsReport:
+  enabled: false
+  serviceAccount: lsk-finops
+  configMap: lsk-finops-config
+  schedule: "15 7 * * *"

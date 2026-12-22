@@ -34,4 +34,8 @@ jobs:
           helm template lsk-platform deploy/helm/lsk-platform "${args[@]}" --set cloudSql.migration.enabled=true --show-only templates/gcp-migration.yaml >/tmp/migration.yaml
           python -m pip install PyYAML
           python scripts/check_gcp_manifests.py /tmp/local.yaml /tmp/gcp.yaml /tmp/migration.yaml
+      - name: Render dedicated workers and billing CronJob
+        run: |
+          helm template lsk-platform deploy/helm/lsk-platform -f deploy/gcp/values.yaml -f deploy/gcp/resilience.values.example.yaml --set-string cloudSql.connectionName=demo:us-central1:lsk-ai --set-string image.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa >/tmp/resilience.yaml
+          python -c 'import yaml; docs=[d for d in yaml.safe_load_all(open("/tmp/resilience.yaml")) if d]; assert any(d["kind"]=="CronJob" for d in docs); assert any(d["kind"]=="Deployment" and d["metadata"]["name"]=="lsk-worker-finance" for d in docs)'
       - run: bash -n scripts/deploy_gcp.sh

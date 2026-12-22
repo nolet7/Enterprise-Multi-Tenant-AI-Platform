@@ -12,4 +12,10 @@ data:
   LANGSMITH_TRACING: "false"
   MAX_ACTIVE_REQUESTS: {{ .Values.scale.maxActiveRequests | default 64 | quote }}
   MODEL_MAX_CONCURRENT: {{ .Values.scale.modelMaxConcurrent | default 12 | quote }}
+  PROVIDER_RPM: {{ .Values.scale.providerRpm | quote }}
+  PROVIDER_TPM: {{ .Values.scale.providerTpm | quote }}
+  PROVIDER_CONCURRENCY: {{ .Values.scale.providerConcurrency | quote }}
+  TENANT_PAID_RPM: {{ .Values.scale.tenantPaidRpm | quote }}
+  INGESTION_TOPIC: {{ .Values.ingestion.topic | quote }}
+  INGESTION_WORKER_ONLY: {{ if .Values.ingestion.workerOnly }}"1"{{ else }}"0"{{ end }}
 {{- end }}

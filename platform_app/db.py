@@ -27,6 +27,13 @@ CREATE TABLE IF NOT EXISTS cost_events(tenant TEXT NOT NULL, app TEXT NOT NULL, 
 CREATE INDEX IF NOT EXISTS cost_events_month ON cost_events(tenant,month,id);
 CREATE TABLE IF NOT EXISTS cost_model_periods(tenant TEXT NOT NULL REFERENCES tenants(id), month TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, operation TEXT NOT NULL, calls BIGINT NOT NULL DEFAULT 0,input_tokens BIGINT NOT NULL DEFAULT 0,output_tokens BIGINT NOT NULL DEFAULT 0,estimated_micros BIGINT NOT NULL DEFAULT 0,held_micros BIGINT NOT NULL DEFAULT 0,reconciled_micros BIGINT NOT NULL DEFAULT 0,unresolved BIGINT NOT NULL DEFAULT 0,PRIMARY KEY(tenant,month,provider,model,operation));
 CREATE TABLE IF NOT EXISTS audit(seq INTEGER PRIMARY KEY AUTOINCREMENT, tenant TEXT NOT NULL, actor TEXT NOT NULL, event TEXT NOT NULL, resource TEXT NOT NULL, ts TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS provider_admission(group_key TEXT PRIMARY KEY, minute BIGINT NOT NULL DEFAULT 0, requests BIGINT NOT NULL DEFAULT 0, tokens BIGINT NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS provider_leases(group_key TEXT NOT NULL REFERENCES provider_admission(group_key), lease_id TEXT PRIMARY KEY, expires BIGINT NOT NULL);
+CREATE INDEX IF NOT EXISTS provider_lease_group ON provider_leases(group_key,expires);
+CREATE TABLE IF NOT EXISTS tenant_paid_windows(tenant TEXT NOT NULL REFERENCES tenants(id), minute BIGINT NOT NULL, requests BIGINT NOT NULL, PRIMARY KEY(tenant,minute));
+CREATE TABLE IF NOT EXISTS workflow_checkpoints(tenant TEXT NOT NULL, run_id TEXT NOT NULL, body TEXT NOT NULL, checkpoint TEXT NOT NULL DEFAULT '{}', lease TEXT, lease_until BIGINT NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(tenant,run_id), FOREIGN KEY(tenant,run_id) REFERENCES workflow_runs(tenant,id));
+CREATE TABLE IF NOT EXISTS action_outbox(tenant TEXT NOT NULL, id TEXT NOT NULL, app TEXT NOT NULL, payload TEXT NOT NULL, state TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, lease TEXT, lease_until BIGINT NOT NULL DEFAULT 0, PRIMARY KEY(tenant,id), FOREIGN KEY(tenant,id) REFERENCES approvals(tenant,id), FOREIGN KEY(tenant,app) REFERENCES applications(tenant,id));
+CREATE INDEX IF NOT EXISTS outbox_state ON action_outbox(tenant,state,lease_until);
 """
 class Database:
     def __init__(self, path):

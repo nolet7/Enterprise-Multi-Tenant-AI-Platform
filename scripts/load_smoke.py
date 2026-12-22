@@ -10,10 +10,12 @@ from urllib.parse import urlparse
 import httpx
 
 async def run(args):
-    if urlparse(args.url).hostname not in ("localhost","127.0.0.1","::1"):
+    if any(urlparse(url).hostname not in ("localhost","127.0.0.1","::1") for url in [args.url,args.secondary_url or args.url]):
         raise SystemExit("Use an authorized disposable lab via local port-forward. Live endpoints are disabled.")
     if not 1 <= args.tenants <= 100 or not 1 <= args.concurrency <= 100 or not 1 <= args.requests <= 100000:
         raise SystemExit("Invalid load limits")
+    if args.noisy_share and args.tenants<2: raise SystemExit("Noisy scenario needs at least two tenants")
+    if not 0<=args.noisy_share<1 or args.duration<0 or args.duration>300: raise SystemExit("Invalid scenario")
     bootstrap=os.environ["BOOTSTRAP_TOKEN"]
     async with httpx.AsyncClient(base_url=args.url,timeout=20,trust_env=False,limits=httpx.Limits(max_connections=args.concurrency,max_keepalive_connections=args.concurrency)) as client:
         async def post(path,token,body):
@@ -33,37 +35,49 @@ async def run(args):
             assert denied.status_code==404
         latencies=[]
         codes=Counter()
+        quiet_codes=Counter(); noisy_codes=Counter()
         evidence_errors=0
         tasks=iter(range(args.requests))
+        start=time.perf_counter()
         async def worker():
             nonlocal evidence_errors
             for i in tasks:
-                token,path,document=fixtures[i%len(fixtures)]
-                start=time.perf_counter()
+                if args.duration and time.perf_counter()-start>=args.duration: break
+                noisy=bool(args.noisy_share and ((i*7919)%1000)/1000<args.noisy_share)
+                index=0 if noisy else (1+i%(len(fixtures)-1) if args.noisy_share and len(fixtures)>1 else i%len(fixtures))
+                token,path,document=fixtures[index]
+                replica=args.secondary_url if args.secondary_url and i%2 else args.url
+                scenario_codes=noisy_codes if noisy else quiet_codes
+                request_start=time.perf_counter()
                 try:
-                    r=await client.post(path+"/query",headers={"Authorization":"Bearer "+token},json={"question":"When are travel claims filed?","max_tokens":64})
+                    r=await client.post(replica.rstrip("/")+path+"/query",headers={"Authorization":"Bearer "+token},json={"question":"When are travel claims filed?","max_tokens":64})
                     codes[str(r.status_code)]+=1
+                    scenario_codes[str(r.status_code)]+=1
                     if r.status_code==200 and document not in [s["document_id"] for s in r.json()["sources"]]:
                         evidence_errors+=1
                 except httpx.HTTPError:
                     codes["network_error"]+=1
+                    scenario_codes["network_error"]+=1
                 finally:
-                    latencies.append((time.perf_counter()-start)*1000)
+                    latencies.append((time.perf_counter()-request_start)*1000)
         start=time.perf_counter()
         await asyncio.gather(*(worker() for _ in range(args.concurrency)))
         duration=time.perf_counter()-start
         sorted_ms=sorted(latencies)
         def percentile(p): return round(sorted_ms[min(len(sorted_ms)-1,int((len(sorted_ms)-1)*p))],2)
-        report={"tenants":args.tenants,"requests":args.requests,"concurrency":args.concurrency,
-                "responses":dict(codes),"evidence_errors":evidence_errors,"seconds":round(duration,3),
-                "requests_per_second":round(args.requests/duration,2),"p50_ms":percentile(.5),"p95_ms":percentile(.95),"p99_ms":percentile(.99)}
+        report={"tenants":args.tenants,"requests":len(latencies),"concurrency":args.concurrency,
+                "responses":dict(codes),"quiet_responses":dict(quiet_codes),"noisy_responses":dict(noisy_codes),"evidence_errors":evidence_errors,"seconds":round(duration,3),
+                "requests_per_second":round(len(latencies)/duration,2),"p50_ms":percentile(.5),"p95_ms":percentile(.95),"p99_ms":percentile(.99)}
         print(json.dumps(report,indent=2))
-        if codes.get("200")!=args.requests or evidence_errors:
+        if not latencies or evidence_errors or (args.noisy_share and (quiet_codes.get("200",0)!=sum(quiet_codes.values()) or any(k not in ("200","429") for k in noisy_codes) or noisy_codes.get("429",0)==0)) or (not args.noisy_share and codes.get("200")!=len(latencies)):
             raise SystemExit(1)
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("--url",default="http://127.0.0.1:8000")
+    parser.add_argument("--secondary-url")
+    parser.add_argument("--duration",type=float,default=0,help="stop after seconds or request cap")
+    parser.add_argument("--noisy-share",type=float,default=0,help="fraction of traffic aimed at tenant zero; expects 429s only there")
     parser.add_argument("--tenants",type=int,default=20)
     parser.add_argument("--requests",type=int,default=500)
     parser.add_argument("--concurrency",type=int,default=20)

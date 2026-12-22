@@ -55,7 +55,7 @@ gcp,example-001,2026-12,GKE,infrastructure,USD,10.25,,
 gcp,example-002,2026-12,GKE,infrastructure,USD,-0.25,,
 external,example-003,2026-12,LLM,model,USD,4.10,tenant-a,app-a
 ```
-Run `python scripts/cloud_cost_report.py normalized.csv --month 2026-12`. Reports use Decimal, reject repeated provider/line IDs and non-USD, retain credits and show unallocated cost. This is an offline normalization interface, not an automated cloud billing connector. Never combine overlapping export and invoice lines, and never import estimates as invoices.
+Run `python scripts/cloud_cost_report.py normalized.csv --month 2026-12`. Reports use Decimal, reject repeated provider/line IDs and non-USD, retain credits and show unallocated cost. This is the offline normalization interface. The scheduled BigQuery/GCS report job is described in [enterprise-resilience.md](enterprise-resilience.md); live credentials, exports and invoice delivery still require setup. Never combine overlapping export and invoice lines, and never import estimates as invoices.
 
 ## Requirements coverage and release gates
 
@@ -63,11 +63,11 @@ Run `python scripts/cloud_cost_report.py normalized.csv --month 2026-12`. Report
 |---|---|---|
 | Tenant onboarding, identity, authorization, tenant boundaries | API, RBAC, PostgreSQL RLS, explicit app grants | Enterprise identity lifecycle, external pen test, document ACL |
 | Document upload/search and grounded Q&A | Retrieval, indexed PostgreSQL and LangChain prompt | Representative corpus recall/quality, async object storage/queue |
-| Agentic proposal and approval | LangGraph, policy checks, audit and approval | Durable workflow checkpoints and downstream outbox, real ERP integration |
-| Multiple model providers and guardrails | Model policy, bounded concurrency, external egress opt-in | Real provider contract tests, distributed limiter/circuit breaker |
+| Agentic proposal and approval | LangGraph, policy checks, audit and approval | Real ERP integration and live recovery exercise |
+| Multiple model providers and guardrails | Model policy, shared database limiter, bounded concurrency, external egress opt-in | Real provider contract tests and distributed circuit breaker |
 | AI evaluation and observability | Smoke evaluations, LangSmith opt-in metadata, Prometheus/Grafana | Live LangSmith, quality regression dataset, alert delivery |
 | AI cost monitoring | Durable budget/charge ledger, reconciliation, portal and metrics | Live provider rates, invoice match automation, token estimator calibration |
-| Infra/observability costs | Native billing setup runbook and invoice normalization/report | Enable exports, automated ingestion, verify allocation and notification |
+| Infra/observability costs | Scheduled BigQuery/GCS report, invoice normalization | Enable live exports and approved invoice feed; verify allocation and notification |
 | Enterprise deployment/reliability | Helm, AWS/GCP reference infrastructure, pool, HPA and PDB | Cloud plan/apply, private ingress/WAF/TLS, multi-zone/DR exercises, sustained traffic test |
 
 This review maps documented repository use cases; original customer-specific acceptance criteria, cloud billing access and production traffic are not available. Do not claim production readiness, hard absolute cloud caps, exact invoice reconciliation or verified high-volume capacity. Pricing tiers, cache discounts, non-token model charges, trace fees and shared costs require actual billing inputs. Cost events and rollups require retention/archival and lock throughput validation at scale. See enterprise-scale-review.md for design gates.

@@ -1,0 +1,15 @@
+# Replace with actual Terraform outputs and pre-created tenant token Secret.
+# Enable workerOnly after all tenants that use async ingestion have a worker.
+ingestion:
+  workerOnly: true
+  workers:
+    finance:
+      serviceAccount: lsk-worker-finance@PROJECT_ID.iam.gserviceaccount.com
+      subscription: projects/PROJECT_ID/subscriptions/lsk-ai-ingestion-finance
+      tokenSecret: lsk-worker-finance-token
+      minReplicas: 1
+      maxReplicas: 4
+finopsReport:
+  enabled: true
+  serviceAccount: lsk-finops
+  configMap: lsk-finops-config

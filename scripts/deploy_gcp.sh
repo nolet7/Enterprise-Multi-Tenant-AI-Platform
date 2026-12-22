@@ -13,6 +13,7 @@ cluster=$(tf cluster_name)
 ns=$(tf namespace)
 repo=$(tf image_repository)
 connection=$(tf sql_connection_name)
+ingestion_topic=$(tf ingestion_topic)
 runtime_sa=$(tf runtime_service_account)
 migration_sa=$(tf migration_service_account)
 # Avoid deploying into an unrelated current context.
@@ -49,7 +50,9 @@ PYCODE
 # The operator's Kubernetes privileges must be restricted. Use server-side apply to avoid last-applied copies.
 k create secret generic lsk-migration-secrets --from-file=migration-database-url="$tmp/owner-url" --from-file=database-app-password="$tmp/db-app" --dry-run=client -o yaml | k apply --server-side -f -
 chart=deploy/helm/lsk-platform
-args=(-f deploy/gcp/values.yaml --set-string "image.repository=$repo" --set-string "image.digest=$digest" --set-string "cloudSql.connectionName=$connection")
+args=(-f deploy/gcp/values.yaml)
+if [[ -n "${PLATFORM_VALUES_FILE:-}" ]]; then args+=(-f "$PLATFORM_VALUES_FILE"); fi
+args+=(--set-string "ingestion.topic=$ingestion_topic" --set-string "image.repository=$repo" --set-string "image.digest=$digest" --set-string "cloudSql.connectionName=$connection")
 # A fixed job name prevents accidental parallel migrations. An unfinished job must be reviewed.
 if k get job lsk-platform-migrate >/dev/null 2>&1; then
   [[ "$(k get job lsk-platform-migrate -o jsonpath='{.status.succeeded}')" == "1" ]] || { echo 'Previous migration job requires operator review' >&2; exit 1; }

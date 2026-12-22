@@ -17,7 +17,7 @@ resource "google_project_service" "apis" {
     "compute.googleapis.com", "container.googleapis.com", "sqladmin.googleapis.com",
     "servicenetworking.googleapis.com", "artifactregistry.googleapis.com",
     "iam.googleapis.com", "iamcredentials.googleapis.com", "secretmanager.googleapis.com",
-    "logging.googleapis.com", "monitoring.googleapis.com", "sts.googleapis.com"
+    "logging.googleapis.com", "monitoring.googleapis.com", "sts.googleapis.com", "pubsub.googleapis.com", "bigquery.googleapis.com"
   ])
   service            = each.key
   disable_on_destroy = false

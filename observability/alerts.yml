@@ -28,3 +28,7 @@ groups:
         expr: sum(increase(platform_finops_events_total{outcome=~"unknown|unpriced|reservation_exceeded|configuration_denied"}[15m])) > 0
         labels: {severity: critical}
         annotations: {summary: "FinOpsUncertainCharge; inspect tenant ledger", runbook: "docs/finops.md"}
+      - alert: SharedProviderRateLimited
+        expr: sum(increase(platform_distributed_rate_denials_total[5m])) > 0
+        labels: {severity: warning}
+        annotations: {summary: "Shared provider admission throttling; check workload and contracted limits", runbook: "docs/enterprise-resilience.md"}

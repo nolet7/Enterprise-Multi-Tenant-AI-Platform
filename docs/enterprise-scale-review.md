@@ -1,5 +1,7 @@
 # Enterprise architecture & scale readiness review (v1.1)
 
+**Historical baseline:** Subsequent implementation of shared admission, dedicated Pub/Sub workers, workflow checkpoints, outbox, billing reporting and local resilience validation is described in [enterprise-resilience.md](enterprise-resilience.md). The remaining unverified cloud gates still apply.
+
 ## Decision
 **Publish as a production-oriented, tested reference implementation, NOT as an operational large-scale production service.** The codebase now demonstrates important scaling and isolation patterns and a reproducible local traffic smoke test. No live cloud deployment, independent security review, provider benchmark, sustained load, HA/DR or regulated compliance certification is claimed.
 

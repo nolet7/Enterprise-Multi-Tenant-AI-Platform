@@ -10,10 +10,12 @@ class State(TypedDict, total=False):
     approval: dict
     status: str
 
-def build_workflow(retrieve, propose):
+def build_workflow(retrieve, propose, checkpoint=lambda state:None):
     def gather(state):
         result=retrieve(state["question"])
-        return {"answer":result["answer"],"sources":result["sources"]}
+        update={"answer":result["answer"],"sources":result["sources"]}
+        checkpoint(update)
+        return update
     def propose_node(state):
         return {"approval":propose(state["ticket_title"]),"status":"pending_approval"}
     def finish(state):
@@ -22,7 +24,7 @@ def build_workflow(retrieve, propose):
     graph.add_node("retrieve",gather)
     graph.add_node("propose",propose_node)
     graph.add_node("finish",finish)
-    graph.add_edge(START,"retrieve")
+    graph.add_conditional_edges(START,lambda s:("propose" if s.get("ticket_title") and s["sources"] else "finish") if "sources" in s else "retrieve",{"retrieve":"retrieve","propose":"propose","finish":"finish"})
     graph.add_conditional_edges("retrieve",lambda s:"propose" if s.get("ticket_title") and s["sources"] else "finish",{"propose":"propose","finish":"finish"})
     graph.add_edge("propose",END)
     graph.add_edge("finish",END)
