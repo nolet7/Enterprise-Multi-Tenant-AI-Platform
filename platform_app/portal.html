@@ -1,0 +1,29 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LSK AI Platform</title>
+<style>
+*{box-sizing:border-box}body{font:15px system-ui,sans-serif;background:#f2f5f9;color:#172b3c;margin:0}header{background:#10263c;padding:22px max(20px,calc((100vw - 1120px)/2));color:white}header h1{margin:0;font-size:23px}header p{margin:5px 0;color:#abc0d4}main{max-width:1120px;margin:24px auto;padding:0 18px}section{background:white;border:1px solid #d8e1e9;border-radius:10px;padding:20px;margin-bottom:16px}h2{font-size:17px;margin:0 0 15px}label{display:block;font-size:13px;font-weight:600;margin:12px 0 5px}input,textarea,select{width:100%;padding:10px;border:1px solid #b8c7d3;border-radius:5px;font:inherit}textarea{min-height:75px}button{background:#126b77;color:white;border:0;border-radius:5px;padding:10px 15px;font:inherit;font-weight:600;margin:10px 5px 0 0;cursor:pointer}button:focus,input:focus{outline:2px solid #278b9a}button.secondary{background:#52667a}.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#eef3f8;padding:14px;border-radius:6px;max-height:400px;overflow:auto}small{color:#536779}#status{min-height:25px;font-weight:600}@media(max-width:700px){.grid{grid-template-columns:1fr}}
+</style><header><h1>LSK AI Platform</h1><p>Tenant workspace · knowledge · approvals · usage</p></header>
+<main><section><h2>Connect to your tenant</h2><label for="token">Bearer credential</label><input id="token" type="password" autocomplete="off"><button onclick="connect()">Connect</button><button class="secondary" onclick="disconnect()">Disconnect</button><div id="status" role="status"></div><small>Credentials stay in this tab's memory; they are not saved in browser storage. Provision a tenant using the API first.</small></section>
+<div class="grid"><section><h2>Applications</h2><label for="appname">Application name</label><input id="appname"><button onclick="createApp()">Register application</button><label for="apps">Active application</label><select id="apps" onchange="showDocs()"></select><button class="secondary" onclick="refresh()">Refresh</button></section>
+<section><h2>Usage and governance</h2><button onclick="show('/v1/usage','usage')">Usage</button><button onclick="show('/v1/audit','usage')">Audit log</button><pre id="usage">Connect to see live usage.</pre></section>
+<section><h2>Knowledge collection</h2><label for="title">Document title</label><input id="title"><label for="doc">Document text</label><textarea id="doc"></textarea><button onclick="ingest()">Ingest</button><button class="secondary" onclick="showDocs()">List documents</button><pre id="docs"></pre></section>
+<section><h2>Grounded query</h2><label for="question">Question</label><textarea id="question"></textarea><button onclick="question()">Ask</button><pre id="answer"></pre></section>
+<section><h2>Agent action request</h2><label for="ticket">Synthetic ticket title</label><input id="ticket"><label for="idem">Idempotency key</label><input id="idem" placeholder="Unique request key"><button onclick="requestAction()">Request approval</button><pre id="action"></pre></section>
+<section><h2>Approval queue</h2><button onclick="show('/v1/actions','queue')">List actions</button><label for="rid">Action ID</label><input id="rid"><button onclick="approve()">Approve and execute</button><pre id="queue"></pre><small>Only a different tenant administrator can approve a pending request.</small></section></div></main>
+<script>
+let token=''; const el=id=>document.getElementById(id), val=id=>el(id).value;
+const render=(id,data)=>el(id).textContent=typeof data==='string'?data:JSON.stringify(data,null,2);
+async function api(path,method='GET',body){if(!token)throw Error('Connect first');const response=await fetch(path,{method,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});const result=await response.json();if(!response.ok)throw Error(typeof result.detail==='string'?result.detail:JSON.stringify(result.detail));return result;}
+async function run(fn){try{await fn();render('status','Request completed')}catch(e){render('status',e.message)}}
+function connect(){run(async()=>{token=val('token');el('token').value='';try{const me=await api('/v1/me');await refreshApps();render('usage',me)}catch(e){disconnect();throw e}})}
+function disconnect(){token='';el('token').value='';el('apps').replaceChildren();for(const id of ['usage','docs','answer','action','queue','status'])render(id,'');for(const id of ['appname','title','doc','question','ticket','idem','rid'])el(id).value=''}
+async function refreshApps(){const old=val('apps');const list=await api('/v1/apps');el('apps').replaceChildren(...list.map(a=>new Option(a.name,a.id)));if(list.some(a=>a.id===old))el('apps').value=old}
+function refresh(){run(refreshApps)}
+function path(){if(!val('apps'))throw Error('Select an application');return '/v1/apps/'+encodeURIComponent(val('apps'))}
+function createApp(){run(async()=>{await api('/v1/apps','POST',{name:val('appname')});await refreshApps()})}
+function show(path,id){run(async()=>render(id,await api(path)))}
+function showDocs(){run(async()=>render('docs',await api(path()+'/documents')))}
+function ingest(){run(async()=>{render('docs',await api(path()+'/documents','POST',{title:val('title'),text:val('doc')}));el('doc').value=''})}
+function question(){run(async()=>render('answer',await api(path()+'/query','POST',{question:val('question')})))}
+function requestAction(){run(async()=>render('action',await api(path()+'/actions','POST',{title:val('ticket'),idempotency_key:val('idem')})))}
+function approve(){run(async()=>render('queue',await api('/v1/actions/'+encodeURIComponent(val('rid'))+'/approve','POST')))}
+</script></html>

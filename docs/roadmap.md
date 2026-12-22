@@ -1,0 +1,15 @@
+# Implementation backlog
+- [x] Tenant onboarding, revocable credentials, role checks and scoped applications.
+- [x] Text ingestion, lexical retrieval, citations, duplicate detection and deletion.
+- [x] Local evidence adapter and configurable external OpenAI-compatible provider.
+- [x] Transactional daily quota, audit events and synthetic two-person approval workflow.
+- [x] Functional basic developer portal, Docker/Compose and local API demo.
+- [x] Automated API regression tests and CI definition.
+- [ ] OIDC, enterprise RBAC and PostgreSQL RLS.
+- [ ] Embeddings, hybrid retrieval, reranking, PDF/CSV ingestion, asynchronous worker and evaluations.
+- [ ] Multi-provider routing, streaming, actual token billing and reconciliation, rate limiting and resilience.
+- [ ] LangGraph workflows, actual MCP servers, human approval integration, persistent checkpoints.
+- [ ] React portal, scoped app-level roles, polished governance UI.
+- [ ] EKS Terraform, Helm, Argo CD, Vault, NetworkPolicies, backup/restore, load testing.
+- [ ] Prometheus alerting, Grafana dashboards, OTel traces, Langfuse and security scans.
+- [ ] End-to-end cloud deployment and independent security/performance assessment.

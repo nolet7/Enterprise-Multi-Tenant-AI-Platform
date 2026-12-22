@@ -1,0 +1,83 @@
+# Single-replica development profile. Supply a real image and secret before applying.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: lsk-ai-data
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lsk-ai-platform
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: lsk-ai-platform
+  template:
+    metadata:
+      labels:
+        app: lsk-ai-platform
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: platform
+          image: lsk-platform:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
+          env:
+            - name: BOOTSTRAP_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: lsk-platform-secrets
+                  key: bootstrap-token
+          volumeMounts:
+            - name: data
+              mountPath: /app/data
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8000
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8000
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: lsk-ai-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: lsk-ai-platform
+spec:
+  selector:
+    app: lsk-ai-platform
+  ports:
+    - port: 8000
+      targetPort: 8000
