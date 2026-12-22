@@ -63,6 +63,13 @@ class EnterpriseTests(unittest.TestCase):
         result=self.post(self.path+"/query",self.token,{"question":"parking"})
         self.assertIn("registered vehicles",result["answer"])
         self.assertIn("platform_http_request_duration_seconds_bucket",self.client.get("/metrics").text)
+    def test_durable_ingestion(self):
+        r=self.client.post(self.path+"/ingestion-jobs",headers=self.h(self.token),json={"title":"Office","text":"Employee parking is free."})
+        self.assertEqual(r.status_code,202)
+        self.assertEqual(self.post("/v1/ingestion-jobs/process",self.b["token"],{})["status"],"idle")
+        self.assertEqual(self.post("/v1/ingestion-jobs/process",self.token,{})["status"],"completed")
+        self.assertEqual(self.post("/v1/ingestion-jobs/process",self.token,{})["status"],"idle")
+        self.assertIn("parking is free",self.post(self.path+"/query",self.token,{"question":"parking"})["answer"])
     def test_semantic_adapter(self):
         transport=httpx.MockTransport(lambda r:httpx.Response(200,json={"data":[{"index":0,"embedding":[1.0]+[0.0]*383}]}))
         self.assertEqual(len(Embedder("https://embed.example/v1","", "semantic",transport).encode(["hello"])[0]),384)

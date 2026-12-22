@@ -11,3 +11,17 @@ resources:
   limits:
     cpu: "1"
     memory: 512Mi
+
+postgres:
+  enabled: false
+replicaCount: 2
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 5
+  targetCPU: 70
+networkPolicy:
+  enabled: false
+  # Explicit approved namespace/pod egress selectors. Empty means deny all.
+  egress: []
+  ingress: []

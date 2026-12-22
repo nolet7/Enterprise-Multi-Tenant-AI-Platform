@@ -1,63 +1,51 @@
-# LSK Enterprise Multi-Tenant AI Platform
+# LSK Enterprise Multi-Tenant AI Platform — enterprise reference release
 
-A production-oriented **reference project, v0.1 (local vertical slice)** for a fictional financial-services organization. It demonstrates platform control/data plane concepts, tenant isolation, retrieval with source evidence, local inference, usage quotas and two-person approval of synthetic ticket creation. It is not a production-certified deployment.
+A production-oriented, working reference for a fictional financial-services organization. This release includes real PostgreSQL/pgvector and row-level security, policy-governed model egress, LangGraph workflows, MCP protocol tools, durable document ingestion, token records, two-person action approval and SRE telemetry. It is not an independently certified or live enterprise deployment.
 
-## Quick start (Windows Git Bash, Linux or macOS)
-
-Python 3.12:
+## Start immediately (Python 3.12)
 ```bash
 python -m venv .venv
 # Windows Git Bash: source .venv/Scripts/activate
 # Linux/macOS: source .venv/bin/activate
 python -m pip install -r requirements.txt
-export BOOTSTRAP_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+export BOOTSTRAP_TOKEN="$(python -c 'import secrets; print(secrets.token_hex(32))')"
 python -m uvicorn platform_app.main:app --host 127.0.0.1 --port 8000
 ```
+SQLite fallback works without cloud costs. See http://localhost:8000 for portal, /docs for API, /metrics for Prometheus.
+In another terminal with the same bootstrap credential run `python scripts/demo.py`.
 
-Open http://localhost:8000 for the portal and http://localhost:8000/docs for interactive API documentation.
-In another terminal (set the same bootstrap token), run `python scripts/demo.py` for an actual tenant-isolation, evidence-retrieval and approval demonstration.
-
-To create your own tenant:
+## Enterprise integration environment
+Copy .env.example to .env. Generate unique hex credentials for BOOTSTRAP_TOKEN, POSTGRES_PASSWORD, DATABASE_APP_PASSWORD and GRAFANA_ADMIN_PASSWORD. Do not commit them.
 ```bash
-curl -X POST http://localhost:8000/v1/tenants \
-  -H "Authorization: Bearer $BOOTSTRAP_TOKEN" -H "Content-Type: application/json" \
-  -d '{"name":"Finance","daily_budget":50000}'
+docker compose -f compose.enterprise.yaml up --build
 ```
-Copy the returned token into the portal. Use POST /v1/identities to create a separate developer identity for action requests; an independent tenant administrator approves. Never publish credentials.
+Compose provisions local PostgreSQL/pgvector, owner-only migration, distinct runtime role, platform, Prometheus (9090) and Grafana (3000). It has not been run in the build environment because Docker was unavailable. PostgreSQL itself was run and tested directly. Stop with `docker compose -f compose.enterprise.yaml down` (persistent data retained).
+For an existing PostgreSQL instance run `python scripts/migrate.py` using MIGRATION_DATABASE_URL and DATABASE_APP_PASSWORD, then start the application with DATABASE_URL containing only the application-role DSN. Set TLS parameters appropriate to your managed database.
 
-Docker alternative: copy .env.example to .env, fill BOOTSTRAP_TOKEN, then run `docker compose up --build`. For metrics add `--profile monitoring` before `up`. To run the demo with the matching bootstrap token, export it in your shell. Stop with `docker compose down` (persistent data remains). No cloud charges are required.
+## Core workflow
+1. POST /v1/tenants using bootstrap bearer token. Bearer token in response is the tenant administrator.
+2. POST /v1/apps with tenant identity. Register a developer using /v1/identities.
+3. POST /v1/apps/{aid}/documents for direct ingestion, /upload for base64 PDF/CSV/Markdown/text, or /ingestion-jobs for durable queue (run `python scripts/ingestion_worker.py` with tenant admin PLATFORM_TOKEN).
+4. POST /v1/apps/{aid}/query with question; returned evidence includes source ID and character offset.
+5. POST /v1/apps/{aid}/workflows with question, unique idempotency_key and optional ticket_title. LangGraph retrieves evidence and proposes only when evidence exists.
+6. Independent tenant admin approves using /v1/actions/{id}/approve; requester cannot approve. Rejection also supported.
+7. Inspect /v1/usage, /v1/audit and /v1/workflows/{id}. Audit is append-only for runtime DB role.
 
-## Implemented behavior
-- Platform bootstrap creates isolated tenants and individual opaque high-entropy credentials stored by hash.
-- Tenant admins issue and revoke credentials; roles govern write actions and audit access.
-- Applications and documents are scoped to authenticated tenant, not an untrusted caller-supplied tenant header.
-- Chunk-based lexical retrieval returns ranked evidence and source offsets; duplicate text ingestion is idempotent.
-- Default local provider extracts matching evidence, without external API calls or paid keys.
-- Optional server-configured OpenAI-compatible adapter (set MODEL_BASE_URL including /v1, MODEL_NAME and MODEL_API_KEY). WARNING: this sends authorized document excerpts to that configured provider; use synthetic data only in this development release.
-- Atomic usage reservation counts conservative application units (UTF-8 input bytes plus output allocation), not actual billed tokens or dollars.
-- Two-person approval of a predefined synthetic ticket action: immutable stored payload, expiry, tenant scope, transactionally idempotent execution.
-- Tenant audit history, health/readiness and aggregate Prometheus-format counters.
-- Browser portal backed by the real API, not fabricated charts.
-- CI workflow and single-replica Kubernetes development manifest (not deployed or validated against a cluster).
+## Model providers
+Default local-evidence extracts evidence without paid keys. To configure explicit routes set MODEL_ROUTES_JSON (example):
+```json
+{"bedrock":{"type":"bedrock","region":"us-east-1","model":"YOUR_APPROVED_MODEL_ID"},"openai-compatible":{"type":"openai","url":"https://YOUR_APPROVED_ENDPOINT/v1","model":"YOUR_MODEL","key_env":"MODEL_API_KEY"}}
+```
+Use approved IAM workload credentials for Bedrock. Platform-owner bootstrap PUT /v1/tenants/{tenant_id}/policy with external_allowed and allowed_models must explicitly permit external transfer. Query model field selects a route. No automatic cross-provider fallback. Model usage records provider-reported tokens, not invoice costs; quota uses conservative application units. For semantic embedding opt-in configure EMBEDDING_BASE_URL, EMBEDDING_MODEL and EMBEDDING_API_KEY; add the embedding model to allowed_models. Require 384-dimensional vectors. Default hash vector is non-semantic.
 
-## MCP integration
-Install `pip install -r requirements-mcp.txt` to enable the local stdio MCP server. Run `python scripts/mcp_demo.py` with the API running and bootstrap token set to exercise actual MCP initialization, discovery, RAG and ticket proposal. For a configured MCP client launch `python -m platform_app.mcp_server` with PLATFORM_URL, PLATFORM_TOKEN and PLATFORM_APP_ID in its environment. The app identifier and credential are fixed server-side. No approval tool is exposed. The actual stdio protocol demo passed locally.
+## MCP and identity
+Install `pip install -r requirements-mcp.txt`. Run `python scripts/mcp_demo.py` against a live local API with bootstrap token. MCP server launches with `python -m platform_app.mcp_server`, PLATFORM_TOKEN and PLATFORM_APP_ID fixed to a preauthorized developer identity and app. No approval tool exposed.
+OIDC requires configured OIDC_ISSUER, OIDC_AUDIENCE, OIDC_JWKS_URL (HTTPS); bind trusted subject with platform bootstrap POST /v1/oidc-bindings. Live Keycloak not provisioned; signed JWT tests cover issuer/audience/expiration and tenant binding.
 
-## Optional OIDC
-Set OIDC_ISSUER, OIDC_AUDIENCE and OIDC_JWKS_URL for a trusted RS256 issuer with HTTPS JWKS. Use the bootstrap credential to POST tenant_id, subject and role to /v1/oidc-bindings. Tenant memberships are stored server-side; client JWT tenant claims are ignored. This is a single-issuer configuration; live identity-provider integration remains to be validated. Tenant inference is throttled by TENANT_REQUESTS_PER_MINUTE (default 60).
-
-## Verification
+## Verification and deployment
 ```bash
 python -m unittest discover -s tests -v
+python -m evaluation.run
 ```
-14 automated API tests passed locally on Python 3.12. These cover auth, tenant scope, retrieval and deletion, roles, idempotent approval, quota, revocation, audit, endpoints and provider failure. No GPU, external paid API, Docker build or live cluster was needed for these tests. The HTTP demo also passed. Run `python -m evaluation.run` for the five-case synthetic retrieval smoke dataset (not a production quality benchmark).
-
-## Architecture and future delivery
-- [Current architecture and threat model](docs/architecture.md)
-- [Feature backlog and implementation status](docs/roadmap.md)
-- [Development operational runbook](docs/runbook.md)
-
-The initial implementation intentionally favors a modular, single-instance SQLite service and opaque credentials. It includes optional OIDC token verification (mock signing keys tested, live Keycloak not verified). It does **not** yet implement PostgreSQL RLS, vector embeddings, full LangGraph workflows, production Terraform EKS, real provider billing, or production HA. The Kubernetes YAML, Helm chart, Argo CD application and Terraform EKS foundation are unverified development references requiring additional setup; no cloud resources were created. See roadmap before claiming capabilities.
-
-## License
-No license has been selected by the repository owner.
+Set TEST_DATABASE_URL to a disposable migrated PostgreSQL database to enable real RLS integration tests. See [verification](docs/verification.md), [architecture](docs/architecture.md), [runbook](docs/runbook.md), [remaining readiness requirements](docs/roadmap.md).
+The optional [Terraform EKS/RDS foundation](infra/terraform/README.md), [Helm chart](deploy/helm/lsk-platform), [Argo CD manifest](deploy/argocd/application.yaml) require independent validation and cloud approval. No paid resources were created. CI includes database, protocol, dependency/security and manifest checks; remote status must be inspected in Actions.

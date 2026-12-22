@@ -1,3 +1,4 @@
+{{- if not .Values.postgres.enabled }}
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -8,14 +9,15 @@ spec:
     requests:
       storage: {{ .Values.storage }}
 ---
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ .Release.Name }}
 spec:
-  replicas: 1
+  replicas: {{ if .Values.postgres.enabled }}{{ .Values.replicaCount }}{{ else }}1{{ end }}
   strategy:
-    type: Recreate
+    type: {{ if .Values.postgres.enabled }}RollingUpdate{{ else }}Recreate{{ end }}
   selector:
     matchLabels:
       app.kubernetes.io/instance: {{ .Release.Name }}
@@ -43,9 +45,18 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.existingSecret }}
                   key: bootstrap-token
+            {{- if .Values.postgres.enabled }}
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.existingSecret }}
+                  key: database-url
+            {{- end }}
+          {{- if not .Values.postgres.enabled }}
           volumeMounts:
             - name: data
               mountPath: /app/data
+          {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -60,10 +71,12 @@ spec:
             httpGet:
               path: /healthz
               port: 8000
+      {{- if not .Values.postgres.enabled }}
       volumes:
         - name: data
           persistentVolumeClaim:
             claimName: {{ .Release.Name }}-data
+      {{- end }}
 ---
 apiVersion: v1
 kind: Service

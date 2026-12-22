@@ -100,7 +100,7 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
         request_id=uid()
         started=time.monotonic()
         status=500
-        if int(request.headers.get("content-length","0") or 0)>600000:
+        if request.headers.get("content-length") and (not request.headers["content-length"].isdigit() or int(request.headers["content-length"])>600000):
             from fastapi.responses import JSONResponse
             return JSONResponse({"detail":"Request too large"},status_code=413)
         with tracer.start_as_current_span("http.request") as span:
@@ -269,6 +269,45 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
         if not text.strip() or len(text)>50000: fail(400,"Extracted text is empty or exceeds limit")
         return ingest(aid,DocIn(title=body.title,text=text),p)
 
+    @app.post("/v1/apps/{aid}/ingestion-jobs",status_code=202)
+    def queue_ingest(aid:str,body:DocIn,p=Depends(identity)):
+        require(p,"tenant_admin","developer")
+        jid=uid()
+        with db.write(p["tenant"]) as con:
+            app_exists(con,p,aid)
+            active=con.execute("SELECT count(*) AS n FROM ingestion_jobs WHERE tenant=? AND status IN ('queued','running')",(p["tenant"],)).fetchone()["n"]
+            if active>=100: fail(429,"Ingestion queue full")
+            con.execute("INSERT INTO ingestion_jobs(tenant,app,id,requester,title,body,status) VALUES(?,?,?,?,?,?,'queued')",(p["tenant"],aid,jid,p["id"],body.title,body.text))
+            audit(con,p,"ingestion.queued",jid)
+        return {"id":jid,"status":"queued"}
+
+    @app.get("/v1/ingestion-jobs")
+    def ingestion_jobs(p=Depends(identity)):
+        require(p,"tenant_admin","developer")
+        with db.connect(p["tenant"]) as con:
+            return [dict(r) for r in con.execute("SELECT id,app,title,status,attempts,document_id FROM ingestion_jobs WHERE tenant=? LIMIT 200",(p["tenant"],))]
+
+    @app.post("/v1/ingestion-jobs/process")
+    def process_ingestion(p=Depends(identity)):
+        require(p,"tenant_admin")
+        now=int(time.time()); lease=uid()
+        with db.write(p["tenant"]) as con:
+            con.execute("UPDATE ingestion_jobs SET status='failed',body='' WHERE tenant=? AND status='running' AND lease_until<? AND attempts>=3",(p["tenant"],now))
+            row=con.execute("SELECT * FROM ingestion_jobs WHERE tenant=? AND attempts<3 AND (status='queued' OR (status='running' AND lease_until<?)) ORDER BY id LIMIT 1",(p["tenant"],now)).fetchone()
+            if not row: return {"status":"idle"}
+            con.execute("UPDATE ingestion_jobs SET status='running',attempts=attempts+1,lease_until=?,lease_token=? WHERE tenant=? AND id=?",(now+120,lease,p["tenant"],row["id"]))
+        try:
+            result=ingest(row["app"],DocIn(title=row["title"],text=row["body"]),p)
+        except Exception:
+            with db.write(p["tenant"]) as con:
+                con.execute("UPDATE ingestion_jobs SET status=CASE WHEN attempts>=3 THEN 'failed' ELSE 'queued' END, body=CASE WHEN attempts>=3 THEN '' ELSE body END WHERE tenant=? AND id=? AND lease_token=?",(p["tenant"],row["id"],lease))
+                audit(con,p,"ingestion.failed_attempt",row["id"])
+            return {"id":row["id"],"status":"retry_or_failed"}
+        with db.write(p["tenant"]) as con:
+            con.execute("UPDATE ingestion_jobs SET status='completed',document_id=?,body='' WHERE tenant=? AND id=? AND lease_token=?",(result["id"],p["tenant"],row["id"],lease))
+            audit(con,p,"ingestion.completed",row["id"])
+        return {"id":row["id"],"status":"completed","document_id":result["id"]}
+
     @app.get("/v1/apps/{aid}/documents")
     def list_docs(aid:str,p=Depends(identity)):
         with db.connect(p["tenant"]) as con:
@@ -292,14 +331,19 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
             policy=get_policy(con,p)
             if body.model!="local-evidence" and (not policy["external_allowed"] or body.model not in policy["allowed_models"]): fail(403,"Model not permitted for tenant")
             embedder=embedding_for(policy)
-        try: vector=embedder.encode([body.question])[0]
-        except (ValueError,httpx.HTTPError,KeyError,TypeError): fail(503,"Embedding provider unavailable")
         with db.write(p["tenant"]) as con:
             app_exists(con,p,aid)
             minute=int(time.time())//60
             con.execute("INSERT OR IGNORE INTO request_windows VALUES(?,?,0)",(p["tenant"],minute))
             if not con.execute("UPDATE request_windows SET requests=requests+1 WHERE tenant=? AND minute=? AND requests<?",(p["tenant"],minute,rpm)).rowcount: fail(429,"Tenant inference rate exceeded")
             con.execute("DELETE FROM request_windows WHERE minute<?",(minute-60,))
+            quota=con.execute("SELECT quota FROM tenants WHERE id=?",(p["tenant"],)).fetchone()["quota"]
+            con.execute("INSERT OR IGNORE INTO usage(tenant,day) VALUES(?,?)",(p["tenant"],today))
+            if not con.execute("UPDATE usage SET reserved=reserved+?,requests=requests+1 WHERE tenant=? AND day=? AND reserved+?<=?",(len(body.question.encode())+body.max_tokens,p["tenant"],today,len(body.question.encode())+body.max_tokens,quota)).rowcount: fail(429,"Daily usage quota exceeded")
+        try: vector=embedder.encode([body.question])[0]
+        except (ValueError,httpx.HTTPError,KeyError,TypeError): fail(503,"Embedding provider unavailable")
+        with db.write(p["tenant"]) as con:
+            app_exists(con,p,aid)
             evidence=hybrid_search(con,p["tenant"],aid,body.question,vector,embedder.model,is_pg)
             if not evidence:
                 evidence=retrieve(con.execute("SELECT id,title,body FROM documents WHERE tenant=? AND app=?",(p["tenant"],aid)),body.question)
@@ -308,7 +352,8 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
             units=len(body.question.encode())+sum(len(e["text"].encode()) for e in evidence)+body.max_tokens
             quota=con.execute("SELECT quota FROM tenants WHERE id=?",(p["tenant"],)).fetchone()["quota"]
             con.execute("INSERT OR IGNORE INTO usage(tenant,day) VALUES(?,?)",(p["tenant"],today))
-            if not con.execute("UPDATE usage SET reserved=reserved+?,requests=requests+1 WHERE tenant=? AND day=? AND reserved+?<=?",(units,p["tenant"],today,units,quota)).rowcount: fail(429,"Daily usage quota exceeded")
+            extra=units-len(body.question.encode())-body.max_tokens
+            if not con.execute("UPDATE usage SET reserved=reserved+? WHERE tenant=? AND day=? AND reserved+?<=?",(extra,p["tenant"],today,extra,quota)).rowcount: fail(429,"Daily usage quota exceeded")
             audit(con,p,"query.reserved",aid)
         try:
             if hasattr(provider,"complete"):

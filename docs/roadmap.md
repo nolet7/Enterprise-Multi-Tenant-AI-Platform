@@ -1,19 +1,7 @@
-# Implementation backlog
-- [x] Tenant onboarding, revocable credentials, role checks and scoped applications.
-- [x] Text ingestion, lexical retrieval, citations, duplicate detection and deletion.
-- [x] Local evidence adapter and configurable external OpenAI-compatible provider.
-- [x] Transactional daily quota, audit events and synthetic two-person approval workflow.
-- [x] Functional basic developer portal, Docker/Compose and local API demo.
-- [x] Automated API regression tests and CI definition.
-- [x] Optional OIDC verifier and server-side subject bindings; signing-key tests, tenant request throttling, explicit rejection.
-- [ ] Live Keycloak integration, enterprise RBAC and PostgreSQL RLS.
-- [x] Five-case synthetic lexical retrieval smoke evaluation.
-- [ ] Embeddings, hybrid retrieval, reranking, PDF/CSV ingestion, asynchronous worker and evaluations.
-- [ ] Multi-provider routing, streaming, actual token billing and reconciliation, rate limiting and resilience.
-- [x] Actual stdio MCP server and protocol smoke test (scoped retrieval and ticket proposal).
-- [ ] LangGraph workflows, production MCP transport and identity, persistent checkpoints.
-- [ ] React portal, scoped app-level roles, polished governance UI.
-- [x] Authored EKS development Terraform, single-replica Helm and manual-sync Argo CD references (not validated or deployed).
-- [ ] Production infrastructure validation, Vault, NetworkPolicies, backup/restore, load testing.
-- [ ] Prometheus alerting, Grafana dashboards, OTel traces, Langfuse and security scans.
-- [ ] End-to-end cloud deployment and independent security/performance assessment.
+# Enterprise release scope
+
+Implemented and locally tested: PostgreSQL RLS + pgvector, tenant RBAC/OIDC signature verification, vector/lexical retrieval, file ingestion, durable tenant queue, provider policy and token records, LangGraph orchestration, MCP, approval lifecycle, metrics, React-free developer portal.
+
+Authored, awaiting environment validation: Docker Compose enterprise profile, EKS and optional Multi-AZ RDS Terraform, Helm PostgreSQL deployment profile, Argo CD, Grafana dashboards, Prometheus alerts, CI security and manifest gates.
+
+Remaining before a real production rollout: live OIDC/Bedrock/embedding integration, verified TLS/egress configuration, secret-manager integration and rotation, identity/app-specific grants and data residency decisions, durable distributed provider circuit state, exact monetary billing reconciliation, ingestion per-provider budgets, independently evaluated semantic quality, disaster recovery/load testing, cluster and multi-replica deployment validation. LangGraph persists workflow final status in DB; no automatic graph replay after process failure yet. This is an enterprise-oriented reference implementation, not an audited production service.

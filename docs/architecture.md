@@ -1,31 +1,31 @@
-# Architecture and decisions
+# Reference architecture
 
-## Current architecture (v0.1)
 ```mermaid
 flowchart TD
-  UI[Developer portal / API client] --> API[FastAPI control and data plane]
-  API --> Auth[Opaque token or OIDC verification and RBAC]
-  API --> DB[(SQLite: tenant-scoped state)]
-  API --> R[Lexical retrieval]
+  UI[Developer portal / API clients / MCP] --> API[FastAPI control and data plane]
+  API --> ID[OIDC verification and RBAC]
+  API --> POL[Platform-owner model egress policy]
+  API --> DB[(PostgreSQL + pgvector / RLS)]
+  API --> Q[Durable scoped ingestion queue]
+  Q --> W[Worker via authenticated API]
+  API --> R[Vector and lexical retrieval]
   R --> DB
-  API --> P[Provider adapter]
-  P --> L[Local deterministic evidence]
-  P --> M[Optional OpenAI-compatible server]
-  API --> A[Approval and atomic synthetic ticket]
-  API --> Metrics[Prometheus scrape]
+  API --> G[LangGraph grounded workflow]
+  G --> AP[Independent human approval]
+  AP --> DB
+  API --> P[Model route adapter]
+  P --> L[Local extractive evidence]
+  P --> M[Approved OpenAI-compatible or Bedrock provider]
+  API --> OBS[Prometheus / OTel]
+  OBS --> DASH[Grafana alerts and dashboards]
 ```
-A modular monolith gives the first vertical slice a single transactional boundary. SQLite is suitable only for a single-instance lab; no claim of an HA service. The server-configured external provider receives retrieved source text when enabled; only synthetic/authorized data may be used. No autonomous tool execution is delegated to the model. The model answer is not verified for logical faithfulness. The default provider extracts evidence instead of generating claims.
 
-## Planned enterprise deployment
-- PostgreSQL and pgvector with row-level policies, migration tooling and service identities.
-- Live Keycloak integration and group-to-tenant mapping (OIDC signature, issuer and audience checks already implemented against configured issuer/JWKS).
-- Separate durable ingestion workers, application gateway, and agent runtime using LangGraph and MCP.
-- Per-tenant provider policies, tokenizer-based cost reconciliation, rate limits and cancellation.
-- Terraform-managed EKS and private dependencies; Helm and Argo CD, network policy, TLS and managed secrets.
-- OpenTelemetry distributed traces; evaluation harness and Grafana dashboards; backup/restore drills and canary rollouts.
+## Trust and ownership
+The API uses a non-superuser, non-BYPASSRLS role, and sets transaction-local tenant or verified credential/subject context. The migration role creates extension/schema/policies and grants; never use it in the application. RLS protects against accidental missing tenant predicates. A compromised database service credential can set application session context, so network isolation and credential protection remain critical. Same-tenant developer/viewer permissions are tenant-wide, not per-app grants.
 
-## Threat model
-Assets: document contents, tokens, tenant metadata, action payloads, usage and audit evidence.
-Trust boundary: caller -> authenticated gateway -> scoped database -> optionally trusted model service.
-Controls: high-entropy tokens hashed at rest, tenant-scoped queries, deny-by-role, immutable approval parameters, expiry, idempotency, bounded input lengths, conservative quota reservation, parameterized SQL.
-Residual risks: SQLite has no database-native row security, shared tenant-wide viewer permissions, token expiry not implemented, no PII redaction, no tamper-evident audit, no TLS in local mode, no external provider DLP. Not suitable for sensitive real data. Production requires independent security assessment.
+The platform owner must authorize external model routes and external embedding routes for each tenant. No fallback sends data to another provider automatically. The local default uses signed hash features and evidence extraction; it is not a semantic model. External embeddings are optional and must return 384 dimensions; model changes require reindexing. pgvector selects candidates and lexical reranking combines them; migrated documents without chunks fall back to lexical retrieval.
+
+Per-tenant write transactions serialize budget and approval mutations. Workflow output is persisted; a crash during execution leaves a running job requiring operator review. Ingestion jobs are leased with bounded retries and remove queued text after terminal status. Deleting a document cascades chunk removal.
+
+## Operations
+The local Compose profile is inexpensive and single-instance. Enterprise Compose uses a private database network, distinct migration and application credentials and actual Prometheus/Grafana. Helm has a separate PostgreSQL mode; HPA and PDB require that mode and operational resource metrics. Kubernetes secrets must be supplied outside Git. EKS/RDS Terraform is opt-in and unprovisioned. External model costs are not inferred from token counts.

@@ -5,16 +5,16 @@
 <main><section><h2>Connect to your tenant</h2><label for="token">Bearer credential</label><input id="token" type="password" autocomplete="off"><button onclick="connect()">Connect</button><button class="secondary" onclick="disconnect()">Disconnect</button><div id="status" role="status"></div><small>Credentials stay in this tab's memory; they are not saved in browser storage. Provision a tenant using the API first.</small></section>
 <div class="grid"><section><h2>Applications</h2><label for="appname">Application name</label><input id="appname"><button onclick="createApp()">Register application</button><label for="apps">Active application</label><select id="apps" onchange="showDocs()"></select><button class="secondary" onclick="refresh()">Refresh</button></section>
 <section><h2>Usage and governance</h2><button onclick="show('/v1/usage','usage')">Usage</button><button onclick="show('/v1/audit','usage')">Audit log</button><pre id="usage">Connect to see live usage.</pre></section>
-<section><h2>Knowledge collection</h2><label for="title">Document title</label><input id="title"><label for="doc">Document text</label><textarea id="doc"></textarea><button onclick="ingest()">Ingest</button><button class="secondary" onclick="showDocs()">List documents</button><pre id="docs"></pre></section>
-<section><h2>Grounded query</h2><label for="question">Question</label><textarea id="question"></textarea><button onclick="question()">Ask</button><pre id="answer"></pre></section>
-<section><h2>Agent action request</h2><label for="ticket">Synthetic ticket title</label><input id="ticket"><label for="idem">Idempotency key</label><input id="idem" placeholder="Unique request key"><button onclick="requestAction()">Request approval</button><pre id="action"></pre></section>
+<section><h2>Knowledge collection</h2><label for="title">Document title</label><input id="title"><label for="doc">Document text</label><textarea id="doc"></textarea><button onclick="ingest()">Ingest</button><button onclick="queueDoc()">Queue ingestion</button><button class="secondary" onclick="show('/v1/ingestion-jobs','docs')">Jobs</button><button class="secondary" onclick="showDocs()">List documents</button><pre id="docs"></pre></section>
+<section><h2>Grounded query</h2><label for="question">Question</label><textarea id="question"></textarea><label for="model">Approved model</label><select id="model"><option>local-evidence</option></select><button onclick="question()">Ask</button><pre id="answer"></pre></section>
+<section><h2>Agent action request</h2><label for="ticket">Synthetic ticket title</label><input id="ticket"><label for="idem">Idempotency key</label><input id="idem" placeholder="Unique request key"><button onclick="requestAction()">Request approval</button><button onclick="runWorkflow()">Run grounded workflow</button><pre id="action"></pre></section>
 <section><h2>Approval queue</h2><button onclick="show('/v1/actions','queue')">List actions</button><label for="rid">Action ID</label><input id="rid"><button onclick="approve()">Approve and execute</button><button class="secondary" onclick="reject()">Reject</button><pre id="queue"></pre><small>Only a different tenant administrator can approve a pending request.</small></section></div></main>
 <script>
 let token=''; const el=id=>document.getElementById(id), val=id=>el(id).value;
 const render=(id,data)=>el(id).textContent=typeof data==='string'?data:JSON.stringify(data,null,2);
 async function api(path,method='GET',body){if(!token)throw Error('Connect first');const response=await fetch(path,{method,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});const result=await response.json();if(!response.ok)throw Error(typeof result.detail==='string'?result.detail:JSON.stringify(result.detail));return result;}
 async function run(fn){try{await fn();render('status','Request completed')}catch(e){render('status',e.message)}}
-function connect(){run(async()=>{token=val('token');el('token').value='';try{const me=await api('/v1/me');await refreshApps();render('usage',me)}catch(e){disconnect();throw e}})}
+function connect(){run(async()=>{token=val('token');el('token').value='';try{const me=await api('/v1/me');await refreshApps();const models=await api('/v1/models');el('model').replaceChildren(...models.map(m=>new Option(m.id,m.id)));render('usage',me)}catch(e){disconnect();throw e}})}
 function disconnect(){token='';el('token').value='';el('apps').replaceChildren();for(const id of ['usage','docs','answer','action','queue','status'])render(id,'');for(const id of ['appname','title','doc','question','ticket','idem','rid'])el(id).value=''}
 async function refreshApps(){const old=val('apps');const list=await api('/v1/apps');el('apps').replaceChildren(...list.map(a=>new Option(a.name,a.id)));if(list.some(a=>a.id===old))el('apps').value=old}
 function refresh(){run(refreshApps)}
@@ -23,7 +23,9 @@ function createApp(){run(async()=>{await api('/v1/apps','POST',{name:val('appnam
 function show(path,id){run(async()=>render(id,await api(path)))}
 function showDocs(){run(async()=>render('docs',await api(path()+'/documents')))}
 function ingest(){run(async()=>{render('docs',await api(path()+'/documents','POST',{title:val('title'),text:val('doc')}));el('doc').value=''})}
-function question(){run(async()=>render('answer',await api(path()+'/query','POST',{question:val('question')})))}
+function question(){run(async()=>render('answer',await api(path()+'/query','POST',{question:val('question'),model:val('model')})))}
+function queueDoc(){run(async()=>render('docs',await api(path()+'/ingestion-jobs','POST',{title:val('title'),text:val('doc')})))}
+function runWorkflow(){run(async()=>render('action',await api(path()+'/workflows','POST',{question:val('question'),ticket_title:val('ticket'),idempotency_key:val('idem'),model:val('model')})))}
 function requestAction(){run(async()=>render('action',await api(path()+'/actions','POST',{title:val('ticket'),idempotency_key:val('idem')})))}
 function reject(){run(async()=>render('queue',await api('/v1/actions/'+encodeURIComponent(val('rid'))+'/reject','POST')))}
 function approve(){run(async()=>render('queue',await api('/v1/actions/'+encodeURIComponent(val('rid'))+'/approve','POST')))}
