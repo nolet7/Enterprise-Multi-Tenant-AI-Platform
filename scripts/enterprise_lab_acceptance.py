@@ -174,7 +174,7 @@ def main():
     context = context_check(s)
     base = local_url(a.url)
     if a.phase == "billing-run":
-        record = run_billing(s, context)
+        record = {"project":a.project, **run_billing(s, context)}
         print(json.dumps(record, indent=2))
         save(a.output or PRIVATE/"billing-validation.json", record)
         print("Report delivery verified; finance must still reconcile invoices and review completeness.")
