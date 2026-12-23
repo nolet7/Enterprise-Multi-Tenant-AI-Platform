@@ -1,0 +1,14 @@
+{
+  "enabled": true,
+  "ingressClass": "internal-approved",
+  "host": "agents.example.com",
+  "tlsSecret": "lsk-platform-tls",
+  "oidc": {
+    "issuer": "https://id.example.com",
+    "audience": "lsk-platform",
+    "jwksUrl": "https://id.example.com/.well-known/jwks.json",
+    "browserClientId": "lsk-studio",
+    "authorizationUrl": "https://id.example.com/authorize",
+    "tokenUrl": "https://id.example.com/token"
+  }
+}

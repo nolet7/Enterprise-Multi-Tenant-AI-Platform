@@ -79,3 +79,6 @@ Follow [the GCP completion runbook](docs/gcp-completion-runbook.md) for the imag
 ## Non-manufacturing enterprise reference departments
 
 The standard lab includes Human Resources, Finance, Enterprise Risk Management, IT/SRE, Procurement, Legal & Compliance, Customer Service and Business Operations. The flagship **Enterprise Risk Copilot** uses fictional operational risk policies to answer reporting and escalation questions with evidence. It does not make risk-acceptance or regulatory decisions. See [risk workspace cutover](docs/risk-workspace-cutover.md) for a safe additive migration of an existing lab and [risk configuration](config/use-cases/enterprise-risk.json) for the synthetic test fixture.
+
+
+For the consolidated, review-gated deployment of all remaining milestones, follow [Finish the private enterprise deployment](docs/finish-deployment.md). This orchestrates the existing feature rollout and leaves independent agent approval and real production validation intact.
