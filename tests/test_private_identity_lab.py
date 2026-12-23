@@ -75,6 +75,14 @@ class PrivateIdentityTests(unittest.TestCase):
             validate_render([svc,cls],["10.0.0.0/24"])
         with self.assertRaises(ValueError):
             values(["0.0.0.0/0"])
+    def test_signed_pin_scope(self):
+        from scripts.verify_signed_release import pins
+        image="test@sha256:"+"a"*64
+        item={"metadata":{"name":"lsk-platform"},"spec":{"template":{"spec":{"containers":[{"name":"platform","image":image}]}}}}
+        matched=pins([item],image)
+        self.assertTrue(matched["lsk-platform"])
+        self.assertFalse(matched["lsk-worker-risk"])
+        self.assertEqual(len(matched),9)
     def test_subject_mapping(self):
         from scripts.bind_enterprise_subjects import validate
         r={"department":"hr","role":"viewer","subject":"id-123"}
