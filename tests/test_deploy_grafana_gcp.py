@@ -73,5 +73,30 @@ class GrafanaDeployTests(unittest.TestCase):
             self.assertEqual(delays,[65,120,120])
             self.assertEqual(run.call_count,4)
 
+    def test_failed_job_returns_immediately(self):
+        with patch.object(g,"get",return_value={"status":{"conditions":[{"type":"Failed","status":"True"}]}}):
+            self.assertFalse(g.wait_sync_job("context","job",sleep=lambda _:self.fail("slept")))
+
+    def test_metadata_failure_matches_only_token_denial(self):
+        pods=json.dumps({"items":[{"metadata":{"name":"pod"}}]})
+        with patch.object(g,"kube",side_effect=[pods,"compute: 403 Permission iam.serviceAccounts.getAccessToken denied"]):
+            self.assertTrue(g.token_permission_failure("context","job"))
+        with patch.object(g,"kube",side_effect=[pods,"Grafana 403 Forbidden"]):
+            self.assertFalse(g.token_permission_failure("context","job"))
+
+    def test_sync_retries_only_confirmed_permission_error(self):
+        cron=g.sync_manifest(S["project_id"])
+        delays=[]
+        with patch.object(g,"validate_identity_link"),patch.object(g,"get",side_effect=[cron,{"data":{}}]),patch.object(g,"kube") as kube,patch.object(g,"wait_sync_job",side_effect=[False,False,True]),patch.object(g,"token_permission_failure",return_value=True):
+            g.run_sync(S,"context",sleep=delays.append)
+            self.assertEqual(delays,[120,300])
+            self.assertEqual(sum("create" in c.args for c in kube.call_args_list),3)
+
+    def test_sync_unknown_failure_does_not_retry(self):
+        cron=g.sync_manifest(S["project_id"])
+        with patch.object(g,"validate_identity_link"),patch.object(g,"get",side_effect=[cron,{"data":{}}]),patch.object(g,"kube"),patch.object(g,"wait_sync_job",return_value=False),patch.object(g,"token_permission_failure",return_value=False):
+            with self.assertRaisesRegex(RuntimeError,"different reason"):
+                g.run_sync(S,"context",sleep=lambda _:self.fail("slept"))
+
 if __name__=="__main__":
     unittest.main()

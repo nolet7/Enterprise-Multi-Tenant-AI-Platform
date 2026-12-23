@@ -191,6 +191,82 @@ def iam_binding(*args, sleep=time.sleep, jitter=random.uniform):
         sleep(delay)
 
 
+def validate_identity_link(s,context):
+    """Read back the precise identity link, without granting broader roles."""
+    project=s["project_id"]
+    email=SYNC+"@"+project+".iam.gserviceaccount.com"
+    pool=command("gcloud","container","clusters","describe",s["cluster_name"],
+                 "--region",s["region"],"--project",project,
+                 "--format=value(workloadIdentityConfig.workloadPool)").strip()
+    if pool!=project+".svc.id.goog":
+        raise ValueError("Cluster workload identity pool does not match expected project")
+    ksa=get(context,"serviceaccount",SYNC)
+    if not ksa or ksa["metadata"].get("annotations",{}).get("iam.gke.io/gcp-service-account")!=email:
+        raise ValueError("Kubernetes service account is missing its expected GSA annotation; rerun connect")
+    policy=json.loads(command("gcloud","iam","service-accounts","get-iam-policy",email,
+                              "--project",project,"--format=json"))
+    member="serviceAccount:"+pool+"["+NS+"/"+SYNC+"]"
+    if not any(b.get("role")=="roles/iam.workloadIdentityUser" and member in b.get("members",[])
+               and not b.get("condition") for b in policy.get("bindings",[])):
+        raise ValueError("Missing exact Workload Identity User binding; rerun connect")
+    print("Verified workload pool, KSA annotation and GSA IAM binding.",flush=True)
+
+
+def wait_sync_job(context,name,*,sleep=time.sleep,clock=time.monotonic):
+    """Return on Complete or Failed; do not wait 240s on a failed Job."""
+    deadline=clock()+240
+    while clock()<deadline:
+        job=get(context,"job",name)
+        if not job:
+            raise RuntimeError("Sync Job disappeared before terminal status was observed: "+name)
+        for condition in job.get("status",{}).get("conditions",[]):
+            if condition.get("status")=="True":
+                if condition.get("type")=="Complete":
+                    return True
+                if condition.get("type")=="Failed":
+                    return False
+        sleep(5)
+    raise RuntimeError("Sync Job still not terminal; inspect job "+name+" before retrying")
+
+
+def token_permission_failure(context,name):
+    """Classify only the known metadata-token error; never print raw logs."""
+    pods=json.loads(kube(context,"get","pods","-l","job-name="+name,"-o","json"))
+    observed=[]
+    for pod in pods.get("items",[]):
+        try:
+            log=kube(context,"logs",pod["metadata"]["name"],"-c","syncer","--tail=30")
+        except subprocess.CalledProcessError:
+            return False
+        if log.strip():
+            observed.append("iam.serviceAccounts.getAccessToken" in log
+                            and ("403" in log or "permission_denied" in log.lower()))
+    return bool(observed) and all(observed)
+
+
+def run_sync(s,context,*,sleep=time.sleep):
+    validate_identity_link(s,context)
+    cron=get(context,"cronjob",SYNC)
+    if not cron or cron["spec"].get("suspend") or cron["spec"]["jobTemplate"]["spec"]["template"]["spec"].get("serviceAccountName")!=SYNC:
+        raise ValueError("Sync CronJob missing, suspended, or not using the expected KSA; rerun connect")
+    if not get(context,"secret",SYNC):
+        raise ValueError("Sync secret missing; rerun connect")
+    for attempt in range(3):
+        name=SYNC+"-"+secrets.token_hex(4)
+        kube(context,"create","job",name,"--from=cronjob/"+SYNC)
+        if wait_sync_job(context,name):
+            kube(context,"delete","job",name,"--wait=false")
+            print("Grafana datasource sync succeeded.",flush=True)
+            return
+        if not token_permission_failure(context,name):
+            raise RuntimeError("Sync Job failed for a different reason; inspect job "+name)
+        if attempt==2:
+            raise RuntimeError("Metadata access-token permission still denied after propagation retries; inspect IAM policy and GKE Workload Identity. Last job: "+name)
+        delay=(120,300)[attempt]
+        print(f"Metadata token denied despite exact IAM binding. Waiting {delay}s for propagation ({attempt+2}/3).",flush=True)
+        sleep(delay)
+
+
 def connect(s,context,url,rotate_token=False):
     project=s["project_id"]
     password=secret_value(context,NAME+"-admin","password")
@@ -236,10 +312,7 @@ def connect(s,context,url,rotate_token=False):
         else:
             create_secret(context,SYNC,"token",token)
     apply(context,[sync_manifest(project)])
-    name=SYNC+"-"+secrets.token_hex(4)
-    kube(context,"create","job",name,"--from=cronjob/"+SYNC)
-    kube(context,"wait","--for=condition=complete","job/"+name,"--timeout=240s")
-    kube(context,"delete","job",name,"--wait=false")
+    run_sync(s,context)
 
 
 def verify(s,context,url):
@@ -278,7 +351,7 @@ def verify(s,context,url):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("phase",choices=["plan","deploy","connect","verify"])
+    p.add_argument("phase",choices=["plan","deploy","connect","resume","verify"])
     p.add_argument("--project",required=True)
     p.add_argument("--storage-class",default="standard-rwo")
     p.add_argument("--url",default="http://127.0.0.1:3001")
@@ -296,13 +369,15 @@ def main():
                           "grafana_token":"Admin in dedicated operator-only Grafana; expires after 90 days",
                           "dashboard_uids":[json.loads(v)["uid"] for v in dashboards(s).values()],
                           "application_release_modified":False},indent=2))
-    elif a.phase in ("deploy","connect"):
+    elif a.phase in ("deploy","connect","resume"):
         if not a.apply:
             p.error("Explicit --apply required; review plan first")
         if a.phase=="deploy":
             deploy(s,context,a.storage_class)
-        else:
+        elif a.phase=="connect":
             connect(s,context,a.url,a.rotate_token)
+        else:
+            run_sync(s,context)
     else:
         verify(s,context,a.url)
 

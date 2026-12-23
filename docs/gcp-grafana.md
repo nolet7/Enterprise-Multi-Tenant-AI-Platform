@@ -74,6 +74,8 @@ python -m scripts.deploy_grafana_gcp connect --project ai-platform-lab-509800 --
 
 IAM binding upserts retry explicit HTTP 429/rate-limit errors at most three times, with 65-125 second delays and jitter. Permission errors are not retried. If all attempts are throttled, wait for quota recovery and rerun connect; the existing Grafana and monitoring service account are retained. Do not recreate the deployment or increase quota solely for a transient throttle.
 
+If a sync Job fails with a metadata access-token permission denial, the IAM grant may still be propagating. After the initial connect has configured the identity and CronJob, use `python -m scripts.deploy_grafana_gcp resume --project ai-platform-lab-509800 --apply`. This checks the exact workload pool, KSA annotation and GSA binding, then retries only the known token-denial failure with bounded delays (120 and 300 seconds). It does not rewrite IAM or regenerate secrets. It stops early on terminal Job failures and reports the failed Job name without printing raw logs. If the existing CronJob has already succeeded, run verify instead.
+
 If initialization fails, inspect the sync job status without dumping Kubernetes
 Secrets or Grafana data source credentials. Verify that the project permits
 Workload Identity and the two IAM bindings; do not broaden the platform
