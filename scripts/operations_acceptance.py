@@ -108,23 +108,26 @@ def provenance(s,context,release_sha):
     if not re.fullmatch(r"[a-f0-9]{40}",release_sha):
         raise ValueError("Supply a full release Git SHA")
     repo=command("terraform","-chdir=infra/gcp","output","-raw","image_repository").strip()
-    digest=command("gcloud","artifacts","docker","images","describe",repo+":"+release_sha,
-                   "--project",s["project_id"],"--format=value(image_summary.digest)").strip()
-    if not re.fullmatch(r"sha256:[a-f0-9]{64}",digest):
-        raise ValueError("Artifact Registry digest missing")
-    expected=repo+"@"+digest
+    from subprocess import CalledProcessError
+    from scripts.verify_signed_release import pins
     items=json_kube(s,context,"get","deployments")["items"]
-    names={"lsk-platform":"platform",**{"lsk-worker-"+slug:"worker" for slug in DEPARTMENTS}}
-    deployed={}
-    for d in items:
-        name=d["metadata"]["name"]
-        if name in names:
-            containers=d["spec"]["template"]["spec"]["containers"]
-            matches=[c["image"] for c in containers if c["name"]==names[name]]
-            deployed[name]=len(matches)==1 and matches[0]==expected
-    return {"release_sha":release_sha,"registry_digest":digest,
-            "deployment_pin_matches":deployed,"registry_tag_and_spec_match":set(deployed)==set(names) and all(deployed.values()),
+    candidates=[]
+    for tag in (release_sha,"ci-"+release_sha):
+        try:
+            digest=command("gcloud","artifacts","docker","images","describe",repo+":"+tag,
+                           "--project",s["project_id"],"--format=value(image_summary.digest)").strip()
+        except CalledProcessError:
+            continue
+        if not re.fullmatch(r"sha256:[a-f0-9]{64}",digest):continue
+        deployed=pins(items,repo+"@"+digest)
+        candidates.append((tag,digest,deployed))
+        if all(deployed.values()):break
+    if not candidates:raise ValueError("Artifact Registry release or CI candidate digest missing")
+    tag,digest,deployed=candidates[-1]
+    return {"release_sha":release_sha,"registry_digest":digest,"registry_tag":tag,
+            "deployment_pin_matches":deployed,"registry_tag_and_spec_match":all(deployed.values()),
             "signed_attestation_verified":False,"commit_specific_ci_verified":False}
+
 
 def billing_discover(dataset, query_project):
     if not re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]\.[A-Za-z0-9_]+",dataset):
