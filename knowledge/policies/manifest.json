@@ -1,0 +1,350 @@
+{
+  "schema_version": 1,
+  "classification": "synthetic-public-demo",
+  "departments": {
+    "hr": {
+      "application": "Employee Policy Assistant",
+      "agent": "HR Employee Policy Copilot",
+      "documents": [
+        {
+          "id": "LSK-HR-001",
+          "version": "1.0",
+          "path": "knowledge/policies/hr/hr-001-learning-development.md",
+          "title": "LSK-HR-001 v1.0 - Employee learning and development",
+          "test": {
+            "question": "What is the annual professional development allowance?",
+            "expect_sources": true,
+            "answer_contains": "$1,500"
+          }
+        },
+        {
+          "id": "LSK-HR-002",
+          "version": "1.0",
+          "path": "knowledge/policies/hr/hr-002-leave-and-flexibility.md",
+          "title": "LSK-HR-002 v1.0 - Leave and flexible work requests",
+          "test": {
+            "question": "How far in advance should planned time-off be requested?",
+            "expect_sources": true,
+            "answer_contains": "10 business days"
+          }
+        },
+        {
+          "id": "LSK-HR-003",
+          "version": "1.0",
+          "path": "knowledge/policies/hr/hr-003-onboarding-offboarding.md",
+          "title": "LSK-HR-003 v1.0 - Employee onboarding and offboarding",
+          "test": {
+            "question": "When should the manager open an onboarding case?",
+            "expect_sources": true,
+            "answer_contains": "five business days"
+          }
+        }
+      ],
+      "negative_test": {
+        "question": "Astronomy telescope galaxy",
+        "expect_sources": false
+      }
+    },
+    "finance": {
+      "application": "Financial Analysis",
+      "agent": "Finance Controls Copilot",
+      "documents": [
+        {
+          "id": "LSK-FIN-001",
+          "version": "1.0",
+          "path": "knowledge/policies/finance/fin-001-expense-reimbursement.md",
+          "title": "LSK-FIN-001 v1.0 - Expense reimbursement",
+          "test": {
+            "question": "What expense amount requires budget-owner approval?",
+            "expect_sources": true,
+            "answer_contains": "$500"
+          }
+        },
+        {
+          "id": "LSK-FIN-002",
+          "version": "1.0",
+          "path": "knowledge/policies/finance/fin-002-budget-variance.md",
+          "title": "LSK-FIN-002 v1.0 - Budget variance and forecasting",
+          "test": {
+            "question": "When are monthly forecasts due to Finance?",
+            "expect_sources": true,
+            "answer_contains": "fifth business day"
+          }
+        },
+        {
+          "id": "LSK-FIN-003",
+          "version": "1.0",
+          "path": "knowledge/policies/finance/fin-003-invoice-controls.md",
+          "title": "LSK-FIN-003 v1.0 - Invoice review and payment controls",
+          "test": {
+            "question": "What three records must Accounts Payable match before payment?",
+            "expect_sources": true,
+            "answer_contains": "invoice, approved purchase order and evidence of receipt"
+          }
+        }
+      ],
+      "negative_test": {
+        "question": "Astronomy telescope galaxy",
+        "expect_sources": false
+      }
+    },
+    "risk": {
+      "application": "Risk Intelligence",
+      "agent": "Enterprise Risk Copilot",
+      "documents": [
+        {
+          "id": "LSK-RISK-001",
+          "version": "1.0",
+          "path": "knowledge/policies/risk/risk-001-incident-reporting.md",
+          "title": "LSK-RISK-001 v1.0 - Operational risk incident reporting",
+          "test": {
+            "question": "What is the operational risk incident reporting deadline?",
+            "expect_sources": true,
+            "answer_contains": "one business day"
+          }
+        },
+        {
+          "id": "LSK-RISK-002",
+          "version": "1.0",
+          "path": "knowledge/policies/risk/risk-002-risk-register.md",
+          "title": "LSK-RISK-002 v1.0 - Risk register and control ownership",
+          "test": {
+            "question": "How often are open high-priority risks reviewed?",
+            "expect_sources": true,
+            "answer_contains": "30 calendar days"
+          }
+        },
+        {
+          "id": "LSK-RISK-003",
+          "version": "1.0",
+          "path": "knowledge/policies/risk/risk-003-exception-management.md",
+          "title": "LSK-RISK-003 v1.0 - Risk exception and remediation management",
+          "test": {
+            "question": "What approval is needed for a risk exception?",
+            "expect_sources": true,
+            "answer_contains": "independent approval"
+          }
+        }
+      ],
+      "negative_test": {
+        "question": "Astronomy telescope galaxy",
+        "expect_sources": false
+      }
+    },
+    "it-sre": {
+      "application": "Incident Management",
+      "agent": "IT and SRE Copilot",
+      "documents": [
+        {
+          "id": "LSK-IT-001",
+          "version": "1.0",
+          "path": "knowledge/policies/it-sre/it-001-incident-management.md",
+          "title": "LSK-IT-001 v1.0 - Service incident management",
+          "test": {
+            "question": "How often are severity-one incident status updates published?",
+            "expect_sources": true,
+            "answer_contains": "30 minutes"
+          }
+        },
+        {
+          "id": "LSK-IT-002",
+          "version": "1.0",
+          "path": "knowledge/policies/it-sre/it-002-change-release.md",
+          "title": "LSK-IT-002 v1.0 - Change and release governance",
+          "test": {
+            "question": "What is the emergency-change retrospective review deadline?",
+            "expect_sources": true,
+            "answer_contains": "one business day"
+          }
+        },
+        {
+          "id": "LSK-IT-003",
+          "version": "1.0",
+          "path": "knowledge/policies/it-sre/it-003-access-resilience.md",
+          "title": "LSK-IT-003 v1.0 - Access reviews and recovery exercises",
+          "test": {
+            "question": "How often is privileged access reviewed?",
+            "expect_sources": true,
+            "answer_contains": "90 calendar days"
+          }
+        }
+      ],
+      "negative_test": {
+        "question": "Astronomy telescope galaxy",
+        "expect_sources": false
+      }
+    },
+    "procure": {
+      "application": "Supplier Intelligence",
+      "agent": "Procurement Copilot",
+      "documents": [
+        {
+          "id": "LSK-PROC-001",
+          "version": "1.0",
+          "path": "knowledge/policies/procure/proc-001-purchase-approval.md",
+          "title": "LSK-PROC-001 v1.0 - Purchase request and approval",
+          "test": {
+            "question": "What purchase amount requires budget-owner and Procurement review?",
+            "expect_sources": true,
+            "answer_contains": "$5,000"
+          }
+        },
+        {
+          "id": "LSK-PROC-002",
+          "version": "1.0",
+          "path": "knowledge/policies/procure/proc-002-supplier-onboarding.md",
+          "title": "LSK-PROC-002 v1.0 - Supplier onboarding and due diligence",
+          "test": {
+            "question": "How often are active high-risk suppliers reviewed?",
+            "expect_sources": true,
+            "answer_contains": "90 calendar days"
+          }
+        },
+        {
+          "id": "LSK-PROC-003",
+          "version": "1.0",
+          "path": "knowledge/policies/procure/proc-003-supplier-performance.md",
+          "title": "LSK-PROC-003 v1.0 - Supplier performance and service exceptions",
+          "test": {
+            "question": "When must unresolved material supplier exceptions be escalated?",
+            "expect_sources": true,
+            "answer_contains": "two business days"
+          }
+        }
+      ],
+      "negative_test": {
+        "question": "Astronomy telescope galaxy",
+        "expect_sources": false
+      }
+    },
+    "legal": {
+      "application": "Compliance Assistant",
+      "agent": "Legal and Compliance Copilot",
+      "documents": [
+        {
+          "id": "LSK-LEG-001",
+          "version": "1.0",
+          "path": "knowledge/policies/legal/leg-001-contract-intake.md",
+          "title": "LSK-LEG-001 v1.0 - Contract review intake",
+          "test": {
+            "question": "How far ahead should ordinary contract review be requested?",
+            "expect_sources": true,
+            "answer_contains": "10 business days"
+          }
+        },
+        {
+          "id": "LSK-LEG-002",
+          "version": "1.0",
+          "path": "knowledge/policies/legal/leg-002-compliance-escalation.md",
+          "title": "LSK-LEG-002 v1.0 - Compliance concern escalation",
+          "test": {
+            "question": "What is the internal escalation deadline for suspected material compliance issues?",
+            "expect_sources": true,
+            "answer_contains": "one business day"
+          }
+        },
+        {
+          "id": "LSK-LEG-003",
+          "version": "1.0",
+          "path": "knowledge/policies/legal/leg-003-records-governance.md",
+          "title": "LSK-LEG-003 v1.0 - Records governance and legal hold",
+          "test": {
+            "question": "What happens to ordinary deletion when a legal hold applies?",
+            "expect_sources": true,
+            "answer_contains": "suspends ordinary deletion"
+          }
+        }
+      ],
+      "negative_test": {
+        "question": "Astronomy telescope galaxy",
+        "expect_sources": false
+      }
+    },
+    "support": {
+      "application": "Customer Support",
+      "agent": "Customer Service Copilot",
+      "documents": [
+        {
+          "id": "LSK-CS-001",
+          "version": "1.0",
+          "path": "knowledge/policies/support/cs-001-case-response.md",
+          "title": "LSK-CS-001 v1.0 - Customer case response and triage",
+          "test": {
+            "question": "What is the acknowledgment target for normal-priority cases?",
+            "expect_sources": true,
+            "answer_contains": "four business hours"
+          }
+        },
+        {
+          "id": "LSK-CS-002",
+          "version": "1.0",
+          "path": "knowledge/policies/support/cs-002-refund-and-escalation.md",
+          "title": "LSK-CS-002 v1.0 - Customer adjustments and escalation",
+          "test": {
+            "question": "What adjustment amount requires supervisor approval?",
+            "expect_sources": true,
+            "answer_contains": "$100"
+          }
+        },
+        {
+          "id": "LSK-CS-003",
+          "version": "1.0",
+          "path": "knowledge/policies/support/cs-003-privacy-and-handoff.md",
+          "title": "LSK-CS-003 v1.0 - Customer privacy and human handoff",
+          "test": {
+            "question": "Where must customer identity be verified?",
+            "expect_sources": true,
+            "answer_contains": "approved authenticated channel"
+          }
+        }
+      ],
+      "negative_test": {
+        "question": "Astronomy telescope galaxy",
+        "expect_sources": false
+      }
+    },
+    "ops": {
+      "application": "Operations Intelligence",
+      "agent": "Business Operations Copilot",
+      "documents": [
+        {
+          "id": "LSK-OPS-001",
+          "version": "1.0",
+          "path": "knowledge/policies/ops/ops-001-service-delivery.md",
+          "title": "LSK-OPS-001 v1.0 - Business service delivery",
+          "test": {
+            "question": "When must overdue high-priority requests be escalated?",
+            "expect_sources": true,
+            "answer_contains": "one business day"
+          }
+        },
+        {
+          "id": "LSK-OPS-002",
+          "version": "1.0",
+          "path": "knowledge/policies/ops/ops-002-continuity-coordination.md",
+          "title": "LSK-OPS-002 v1.0 - Business continuity coordination",
+          "test": {
+            "question": "How often are continuity playbooks reviewed?",
+            "expect_sources": true,
+            "answer_contains": "six months"
+          }
+        },
+        {
+          "id": "LSK-OPS-003",
+          "version": "1.0",
+          "path": "knowledge/policies/ops/ops-003-process-improvement.md",
+          "title": "LSK-OPS-003 v1.0 - Process improvement and operational reporting",
+          "test": {
+            "question": "When are monthly operational reports due?",
+            "expect_sources": true,
+            "answer_contains": "third business day"
+          }
+        }
+      ],
+      "negative_test": {
+        "question": "Astronomy telescope galaxy",
+        "expect_sources": false
+      }
+    }
+  }
+}
