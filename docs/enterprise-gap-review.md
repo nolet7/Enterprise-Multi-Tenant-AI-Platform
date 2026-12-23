@@ -14,7 +14,7 @@ production data, grants access, or marks enterprise production certified.
 | Signed deployment | No verified candidate deploy command | `deploy_signed_candidate.py` verifies source SHA/digest + CI and preserves live Helm values through existing migration rollout | Reviewed migration/rollback and exact candidate checkout |
 | Billing | Export delivery alone not reconciliation | `verify_finops_reconciliation.py` exact Decimal per-provider reconciliation | Billing admin export, actual project-scoped invoices and independent finance review |
 | Sustained capacity | Local load did not prove GKE capacity | Existing `run_cloud_capacity.py`; review record requires cloud telemetry, noisy tenant and thresholds | Approved isolated cloud project/cluster, costs, representative traffic |
-| Managed DR | Control-plane restore/failover does not prove recovered data/PITR | Existing `run_managed_dr_controlplane.py`; review record requires restored data, PITR and RTO/RPO artifacts | Approved isolated instances and data-level recovery exercise |
+| Managed DR | Control-plane restore/failover does not prove recovered data/PITR | Existing `run_managed_dr_controlplane.py` + new `run_managed_pitr.py`; review record requires restored data, PITR and RTO/RPO artifacts | Approved isolated instances and data-level recovery exercise |
 | Security | No durable independent review record | `record_enterprise_review.py` with specific evidence categories and SHA256 integrity | Independent authorized reviewer, real security tests |
 | Rollback/governance | Local regression tests not operational acceptance | Existing Studio lifecycle tests; new review record requires live rollback/migration/knowledge evidence | Reviewed exercises and reviewer |
 
@@ -82,3 +82,16 @@ match. Neither makes `production_certified` true.
 
 The cloud capacity and managed DR runners continue to require separate disposable
 projects. No action is performed on the running platform for these exercises.
+
+## Isolated managed point-in-time recovery
+
+Use the same explicitly labeled disposable source as the control-plane drill. The
+PITR target must be a new name (no overwrite). Select an actual UTC recovery point
+after seeding synthetic pre/post markers, within the source's retained recovery
+window. Clone creation is billable. Verify restored rows and application RTO/RPO
+independently; the script deliberately does not claim these from a successful clone.
+
+```bash
+python -m scripts.run_managed_pitr plan --project SANDBOX_PROJECT --source lsk-drill-source --target lsk-drill-pitr --point-in-time ACTUAL_UTC_TIMESTAMP
+python -m scripts.run_managed_pitr run --project SANDBOX_PROJECT --source lsk-drill-source --target lsk-drill-pitr --point-in-time ACTUAL_UTC_TIMESTAMP --confirm-new-billable-clone lsk-drill-pitr
+```
