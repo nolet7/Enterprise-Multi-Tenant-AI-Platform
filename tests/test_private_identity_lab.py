@@ -66,6 +66,8 @@ class PrivateIdentityTests(unittest.TestCase):
         from scripts.deploy_private_ingress import values,validate_render,ANNOTATION
         v=values(["10.0.0.0/24"])
         self.assertEqual(v["service"]["annotations"][ANNOTATION],"Internal")
+        self.assertNotIn("type",v["service"])
+        self.assertEqual(v["service"]["spec"]["type"],"LoadBalancer")
         svc={"kind":"Service","metadata":{"name":"private","annotations":{ANNOTATION:"Internal"}},
              "spec":{"type":"LoadBalancer","ports":[{"port":443}],"loadBalancerSourceRanges":["10.0.0.0/24"]}}
         cls={"kind":"IngressClass","metadata":{"name":"lsk-private"}}
