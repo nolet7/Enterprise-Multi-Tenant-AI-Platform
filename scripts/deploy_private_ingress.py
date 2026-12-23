@@ -27,8 +27,8 @@ def values(cidrs):
             "api":{"dashboard":False},"ingressRoute":{"dashboard":{"enabled":False}},
             "ports":{"web":{"expose":{"default":False}},"websecure":{"expose":{"default":True},
                 "forwardedHeaders":{"insecure":False},"proxyProtocol":{"insecure":False}}},
-            "service":{"type":"LoadBalancer","annotations":{ANNOTATION:"Internal"},
-                       "spec":{"loadBalancerSourceRanges":[str(n) for n in nets]}},
+            "service":{"annotations":{ANNOTATION:"Internal"},
+                       "spec":{"type":"LoadBalancer","loadBalancerSourceRanges":[str(n) for n in nets]}},
             "resources":{"requests":{"cpu":"100m","memory":"128Mi"},
                          "limits":{"cpu":"1","memory":"512Mi"}}}
 
