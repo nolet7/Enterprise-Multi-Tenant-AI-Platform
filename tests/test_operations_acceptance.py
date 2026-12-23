@@ -5,9 +5,21 @@ from unittest.mock import patch
 
 from platform_app.ai_telemetry import MetadataTracer, TRACE_PERMISSION
 from scripts.enable_enterprise_access import validate_discovery
-from scripts.operations_acceptance import quota_snapshot, sample_instances, metadata_shape, billing_discover, metric_scope
+from scripts.operations_acceptance import quota_snapshot, sample_instances, metadata_shape, billing_discover, metric_scope, paid_probe_budget
 
 class OperationsTests(unittest.TestCase):
+    def test_paid_probe_requires_current_positive_monetary_headroom(self):
+        day="2026-12-23"
+        today={"period":day,"daily_budget_micros":1000000,"estimated":10,"held":20,"reconciled":30}
+        totals={"monthly_budget_micros":10000000,"estimated":10,"held":20,"reconciled":30}
+        summary={"month":"2026-12","today":today,"totals":totals}
+        self.assertEqual(paid_probe_budget(summary,day)["daily_remaining_micros"],999940)
+        for row in ({**today,"daily_budget_micros":None},{**today,"held":1000000},{**today,"period":"2026-12-22"}):
+            with self.assertRaises(ValueError):
+                paid_probe_budget({**summary,"today":row},day)
+        with self.assertRaises(ValueError):
+            paid_probe_budget({**summary,"totals":{**totals,"monthly_budget_micros":None}},day)
+
     def test_quota_is_daily_not_money(self):
         payload={"quota":100000,"days":[{"day":"2026-12-23","reserved":99765,"requests":34}]}
         self.assertEqual(quota_snapshot(payload,"2026-12-23")["remaining"],235)

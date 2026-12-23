@@ -148,7 +148,24 @@ def metadata_shape(inputs, outputs):
             and outputs["success"] is True
             and all(type(outputs[k]) is int and outputs[k]>=0 for k in ("input_tokens","output_tokens")))
 
-def trace(s,context,base,folder,department):
+def paid_probe_budget(summary, day):
+    """Require currently configured finite tenant limits; server enforces exact reservation."""
+    today, totals = summary["today"], summary["totals"]
+    if today.get("period")!=day or summary.get("month")!=day[:7]:
+        raise ValueError("FinOps summary must match current UTC day/month")
+    def remaining(row, key):
+        limit=row.get(key)
+        values=[row.get(k) for k in ("estimated","held","reconciled")]
+        if type(limit) is not int or limit<=0 or any(type(v) is not int or v<0 for v in values):
+            raise ValueError("Paid trace requires configured tenant monetary budgets")
+        headroom=limit-sum(values)
+        if headroom<=0:
+            raise ValueError("Paid trace blocked: monetary budget exhausted")
+        return headroom
+    return {"daily_remaining_micros":remaining(today,"daily_budget_micros"),
+            "monthly_remaining_micros":remaining(totals,"monthly_budget_micros")}
+
+def trace(s,context,base,folder,department,allow_paid_inference=False):
     from scripts.automate_department_delivery import make_clients
     from scripts.release_department_agents import active
     from scripts.advance_risk_release import verify_result
@@ -161,8 +178,12 @@ def trace(s,context,base,folder,department):
         raise ValueError("Production is not current")
     version=prod["version"]
     spec=client.version(version)["spec"]
-    if spec["model"]!="local-evidence":
-        raise ValueError("Trace probe requires a local-evidence release, not paid inference")
+    model=spec["model"]
+    paid=model!="local-evidence"
+    if paid and not allow_paid_inference:
+        raise ValueError("Paid release: explicitly add --allow-paid-inference to authorize one budget-controlled trace probe")
+    if paid and model!="openrouter-gemini-flash-lite":
+        raise ValueError("Paid probe route is not the supported lab OpenRouter route")
     case=next((c for c in spec["tests"] if c["expect_sources"]),None)
     if not case:
         raise ValueError("No positive synthetic case")
@@ -170,6 +191,10 @@ def trace(s,context,base,folder,department):
     usage=quota_snapshot(client.call("GET","/v1/usage",role="admin"),utcnow().date().isoformat())
     if usage["remaining"]<10000:
         raise ValueError("Insufficient conservative quota headroom; wait for UTC reset or select authorized department")
+    budget=None
+    if paid:
+        budget=paid_probe_budget(client.call("GET","/v1/finops/summary",role="admin"),utcnow().date().isoformat())
+        print("One approved paid inference may incur provider charges; tenant and configured app limits remain enforced.")
     result=client.call("POST",client.path+"/run",{"environment":"production","question":case["question"]},role="viewer")
     verify_result(result,version,case)
     ref=result["result"].get("metadata_trace")
@@ -210,7 +235,8 @@ else:
     found=json.loads(kube(s,context,"exec","deployment/lsk-platform","-c","platform","--","python","-c",reader,trace_id,started.isoformat()))
     if found!={"trace_id":trace_id,"metadata_only":True,"delivered":True}:
         raise ValueError("Unexpected trace proof")
-    return {"department":department,"agent_version":version,"synthetic_runtime_passed":True,**found,
+    return {"department":department,"agent_version":version,"model":model,"paid_inference_authorized":paid,
+            "budget_headroom_before_probe":budget,"synthetic_runtime_passed":True,**found,
             "trace_scope":"exact run ID; verified fixed input/output schema; not a review of all SaaS metadata"}
 
 def main():
@@ -224,7 +250,9 @@ def main():
     p.add_argument("--release-sha")
     p.add_argument("--dataset")
     p.add_argument("--apply",action="store_true",help="Authorize exactly one synthetic trace probe")
+    p.add_argument("--allow-paid-inference",action="store_true",help="Explicitly authorize one paid OpenRouter trace, subject to existing limits")
     a=p.parse_args()
+    if a.allow_paid_inference and (a.phase!="trace" or not a.apply): p.error("--allow-paid-inference requires trace --apply")
     if a.phase=="trace" and not a.apply: p.error("Explicit --apply required for the synthetic query")
     if a.phase=="provenance" and not a.release_sha: p.error("--release-sha required")
     if a.phase=="billing-discover":
@@ -241,7 +269,7 @@ def main():
     if folder.is_relative_to(ROOT): p.error("Credentials must remain outside Git")
     tasks={"monitor":lambda:monitor(s,context),"backups":lambda:backups(s),
            "provenance":lambda:provenance(s,context,a.release_sha),
-           "trace":lambda:trace(s,context,base,folder,a.department)}
+           "trace":lambda:trace(s,context,base,folder,a.department,a.allow_paid_inference)}
     if a.phase=="inventory":
         tasks={"quota_headroom":lambda:quota_inventory(base,folder),"monitor":tasks["monitor"],"backups":tasks["backups"]}
         if a.release_sha: tasks["provenance"]=lambda:provenance(s,context,a.release_sha)

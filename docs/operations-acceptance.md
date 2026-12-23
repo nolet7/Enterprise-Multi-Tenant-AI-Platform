@@ -66,10 +66,15 @@ deployment image specifications. It does not attest the build, verify signatures
 or validate commit-specific CI. Use the actual deployed commit if different.
 
 For a tenant already approved for metadata tracing, invoke exactly one positive
-synthetic case using its viewer credential. The script requires a local-evidence
-production release and at least 10,000 remaining application usage units before
-dispatch. It uses the existing externally approved policy (approved external
-embeddings, if any, may still incur cost).
+synthetic case using its viewer credential. The default requires a local-evidence production release and at least 10,000
+remaining application usage units before dispatch. It uses the existing externally
+approved policy (approved external embeddings, if any, may still incur cost).
+For an already approved paid OpenRouter Gemini release, explicitly add
+--allow-paid-inference to the trace command. The verifier checks current UTC
+tenant daily/monthly monetary budgets, requires positive headroom, and submits
+one invocation only. Server-side exact reservation, rate limits, and configured
+app budgets remain in effect. The preflight does not guarantee an exact price;
+provider charges may occur. No automatic inference retry or budget change occurs.
 
 ```bash
 python -m scripts.operations_acceptance trace --project ai-platform-lab-509800 --department risk --apply
