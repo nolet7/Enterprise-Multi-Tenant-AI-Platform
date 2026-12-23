@@ -1,5 +1,5 @@
-{{- if .Values.enterpriseAccess.enabled }}
-{{- if .Values.scale.labPasswordLogin }}
+{{- if or .Values.enterpriseAccess.enabled .Values.enterpriseAccess.verifierOnly }}
+{{- if and .Values.enterpriseAccess.enabled .Values.scale.labPasswordLogin }}
 {{- fail "Enterprise ingress cannot be enabled with lab password login" }}
 {{- end }}
 {{- if not .Values.postgres.enabled }}
@@ -23,6 +23,7 @@ data:
   OIDC_ISSUER: {{ $a.oidc.issuer | quote }}
   OIDC_AUDIENCE: {{ required "OIDC audience required" $a.oidc.audience | quote }}
   OIDC_JWKS_URL: {{ $a.oidc.jwksUrl | quote }}
+{{- if $a.enabled }}
   OIDC_BROWSER_CLIENT_ID: {{ required "Public OIDC client ID required" $a.oidc.browserClientId | quote }}
   OIDC_BROWSER_AUTH_URL: {{ $a.oidc.authorizationUrl | quote }}
   OIDC_BROWSER_TOKEN_URL: {{ $a.oidc.tokenUrl | quote }}
@@ -48,4 +49,5 @@ spec:
                 name: {{ .Release.Name }}
                 port:
                   number: 8000
+{{- end }}
 {{- end }}
