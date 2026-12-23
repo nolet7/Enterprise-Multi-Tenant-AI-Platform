@@ -62,6 +62,34 @@ class PrivateIdentityTests(unittest.TestCase):
         self.assertTrue(result["enterpriseAccess"]["enabled"])
         with self.assertRaises(ValueError):
             objects({**c,"image":"quay.io/keycloak/keycloak:latest"})
+    def test_cloud_sql_proxy_is_loopback_and_dedicated(self):
+        from scripts.deploy_private_keycloak import objects
+        config={"id_host":"id.corp.test","studio_host":"agents.corp.test",
+           "ingress_class":"lsk-private","ingress_namespace":"lsk-ingress","tls_secret":"keycloak-tls",
+           "database_secret":"keycloak-db","bootstrap_secret":"keycloak-bootstrap",
+           "image":"quay.io/keycloak/keycloak@sha256:"+"a"*64,
+           "cloud_sql_connection":"ai-platform-lab-509800:us-central1:lsk-ai",
+           "proxy_image":"gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:"+"b"*64,
+           "service_account":"lsk-keycloak"}
+        pod=next(o for o in objects(config) if o["kind"]=="Deployment")["spec"]["template"]["spec"]
+        self.assertEqual(pod["serviceAccountName"],"lsk-keycloak")
+        self.assertIn("--private-ip",pod["initContainers"][0]["args"])
+        self.assertIn("--address=127.0.0.1",pod["initContainers"][0]["args"])
+        self.assertNotIn("dbca",[x["name"] for x in pod["volumes"]])
+        env={e["name"]:e.get("value") for e in pod["containers"][0]["env"]}
+        self.assertEqual(env["KC_DB_URL"],"jdbc:postgresql://127.0.0.1:5432/keycloak?sslmode=disable")
+        with self.assertRaises(ValueError):
+            objects({**config,"service_account":"lsk-runtime"})
+    def test_db_provisioning_secret_and_program(self):
+        from scripts.prepare_keycloak_cloud_sql import secret, PROVISION
+        import base64
+        doc=secret("test", "lsk-identity", {"password":"synthetic"})
+        self.assertEqual(doc["metadata"]["namespace"],"lsk-identity")
+        self.assertEqual(base64.b64decode(doc["data"]["password"]).decode(),"synthetic")
+        compile(PROVISION,"<provision>","exec")
+        self.assertIn("NOBYPASSRLS",PROVISION)
+        self.assertIn("has_table_privilege",PROVISION)
+
     def test_private_ingress_rejects_public_exposure(self):
         from scripts.deploy_private_ingress import values,validate_render,ANNOTATION
         v=values(["10.0.0.0/24"])
