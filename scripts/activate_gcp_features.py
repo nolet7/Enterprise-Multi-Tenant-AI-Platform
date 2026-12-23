@@ -48,6 +48,21 @@ def policy_with_trace(policy):
     allowed=policy.get("allowed_models",[])
     return {"external_allowed":True,"allowed_models":list(dict.fromkeys([*allowed,"langsmith-metadata"]))}
 
+LANGSMITH_ENDPOINTS = (
+    "https://api.smith.langchain.com",
+    "https://aws.api.smith.langchain.com",
+    "https://eu.api.smith.langchain.com",
+    "https://apac.api.smith.langchain.com",
+    "https://azure.api.smith.langchain.com",
+)
+
+def langsmith_endpoint(explicit, existing):
+    """Retain an approved live SaaS region; default to GCP US on new installations."""
+    endpoint = explicit or existing.get("data", {}).get("LANGSMITH_ENDPOINT") or LANGSMITH_ENDPOINTS[0]
+    if endpoint not in LANGSMITH_ENDPOINTS:
+        raise ValueError("Unknown LangSmith SaaS endpoint; review the region before sending credentials")
+    return endpoint
+
 def configmap(name,data):
     return {"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":name},"data":data}
 
@@ -64,6 +79,7 @@ def main():
     p.add_argument("--langsmith",action="store_true")
     p.add_argument("--trace-department",action="append",choices=DEPARTMENTS,default=[])
     p.add_argument("--langsmith-project",default="lsk-platform-metadata")
+    p.add_argument("--langsmith-endpoint",choices=LANGSMITH_ENDPOINTS,help="Select an approved SaaS region; defaults to existing ConfigMap or GCP US")
     p.add_argument("--billing",action="store_true")
     p.add_argument("--digest",help="New image digest with migrated schema")
     p.add_argument("--apply",action="store_true")
@@ -73,6 +89,7 @@ def main():
     if not any((a.workers,a.langsmith,a.billing)): p.error("Select at least one feature")
     if a.worker_only and not a.workers: p.error("--worker-only requires --workers")
     if a.trace_department and not a.langsmith: p.error("Tracing opt-in requires --langsmith")
+    if a.langsmith_endpoint and not a.langsmith: p.error("--langsmith-endpoint requires --langsmith")
     if not a.apply:
         print("Dry run: preserve live Helm overrides; configure selected features; deploy digest; no public ingress or tenant-wide approvals.")
         print("Workers:",a.workers,"LangSmith:",a.langsmith,"Billing:",a.billing,"Trace tenants:",a.trace_department)
@@ -105,6 +122,11 @@ def main():
         records={s:json.loads((directory/f"{s}.json").read_text()) for s in outputs}
     billing=val("billing_report_config")
     if a.billing and not billing: raise ValueError("Apply the reviewed billing Terraform plan first")
+    endpoint=None
+    if a.langsmith:
+        existing=k("get","configmap","lsk-ai-langsmith-config","--ignore-not-found","-o","json").strip()
+        endpoint=langsmith_endpoint(a.langsmith_endpoint,json.loads(existing) if existing else {})
+        print("LangSmith SaaS endpoint:",endpoint)
     langkey=get_secret("lsk-ai-langsmith") if a.langsmith else None
     trace_token=get_secret(val("secret_ids")["bootstrap"]) if a.trace_department else None
     trace_mapping=tenants(directory,a.trace_department)
@@ -128,7 +150,7 @@ def main():
             raise
     if a.langsmith:
         apply(secret("lsk-ai-langsmith","LANGSMITH_API_KEY",langkey))
-        apply(configmap("lsk-ai-langsmith-config",{"LANGSMITH_TRACING":"false","PLATFORM_LANGSMITH_METADATA":"1","LANGSMITH_PROJECT":a.langsmith_project}))
+        apply(configmap("lsk-ai-langsmith-config",{"LANGSMITH_TRACING":"false","PLATFORM_LANGSMITH_METADATA":"1","LANGSMITH_PROJECT":a.langsmith_project,"LANGSMITH_ENDPOINT":endpoint}))
         entry(values,"secretRef","lsk-ai-langsmith")
         entry(values,"configMapRef","lsk-ai-langsmith-config")
     if a.billing:
