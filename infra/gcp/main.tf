@@ -133,6 +133,11 @@ resource "google_container_cluster" "main" {
   logging_config {
     enable_components = ["SYSTEM_COMPONENTS", "WORKLOADS"]
   }
+  # The inline configuration is creation-only: GKE removes this temporary pool.
+  # Manage ongoing node configuration through google_container_node_pool.cpu.
+  lifecycle {
+    ignore_changes = [node_config]
+  }
   # GKE creates a temporary default pool before removing it.
   node_config {
     service_account = google_service_account.node.email
