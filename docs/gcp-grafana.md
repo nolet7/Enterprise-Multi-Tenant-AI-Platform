@@ -72,7 +72,7 @@ To rotate the service account token (before 90 days have passed):
 python -m scripts.deploy_grafana_gcp connect --project ai-platform-lab-509800 --rotate-token --apply
 ```
 
-If initialization fails, inspect the sync job status without dumping Kubernetes
+IAM binding upserts retry explicit HTTP 429/rate-limit errors at most three times, with 65-125 second delays and jitter. Permission errors are not retried. If all attempts are throttled, wait for quota recovery and rerun connect; the existing Grafana and monitoring service account are retained. Do not recreate the deployment or increase quota solely for a transient throttle.\n\nIf initialization fails, inspect the sync job status without dumping Kubernetes
 Secrets or Grafana data source credentials. Verify that the project permits
 Workload Identity and the two IAM bindings; do not broaden the platform
 service account or create static keys. If the PVC is pending, inspect its events

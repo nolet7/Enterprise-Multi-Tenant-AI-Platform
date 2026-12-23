@@ -7,7 +7,12 @@ import base64
 import datetime as dt
 import json
 import re
+import random
 import secrets
+import shutil
+import subprocess
+import sys
+import time
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
@@ -160,6 +165,32 @@ def deploy(s,context,storage_class):
     kube(context,"rollout","status","deployment/"+NAME,"--timeout=300s")
 
 
+def iam_binding(*args, sleep=time.sleep, jitter=random.uniform):
+    """Retry only explicit quota throttles on idempotent IAM binding upserts."""
+    if "add-iam-policy-binding" not in args:
+        raise ValueError("IAM retry is limited to binding upserts")
+    exe=shutil.which("gcloud")
+    if not exe:
+        raise RuntimeError("Missing gcloud")
+    for attempt in range(4):
+        result=subprocess.run([exe,*args],cwd=ROOT,text=True,encoding="utf-8",
+                              errors="replace",stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        if result.returncode==0:
+            return
+        diagnostic=result.stderr or ""
+        # The CLI reports HTTP 429 as either JSON or its HTTP response status.
+        quota=(bool(re.search(r"""(?i)(?:['"]?(?:code|status)['"]?\s*:\s*['"]?429\b|\bHTTP(?:Error)?\s*429\b)""",diagnostic))
+               or "RATE_LIMIT_EXCEEDED" in diagnostic)
+        if not quota or attempt==3:
+            print(diagnostic,file=sys.stderr)
+            if quota:
+                raise RuntimeError("IAM rate limit persists after four attempts; wait and rerun connect. Existing resources are retained.")
+            raise RuntimeError("IAM binding failed; inspect the reported error before rerunning connect.")
+        delay=min(120,65*(2**attempt))+jitter(0,5)
+        print(f"IAM API throttled; retrying binding in {delay:.0f}s ({attempt+2}/4).",flush=True)
+        sleep(delay)
+
+
 def connect(s,context,url,rotate_token=False):
     project=s["project_id"]
     password=secret_value(context,NAME+"-admin","password")
@@ -179,13 +210,13 @@ def connect(s,context,url,rotate_token=False):
     accounts=json.loads(command("gcloud","iam","service-accounts","list","--project",project,"--format=json"))
     if not any(a["email"]==email for a in accounts):
         command("gcloud","iam","service-accounts","create",SYNC,"--project",project)
-    command("gcloud","projects","add-iam-policy-binding",project,"--member=serviceAccount:"+email,
+    iam_binding("projects","add-iam-policy-binding",project,"--member=serviceAccount:"+email,
             "--role=roles/monitoring.viewer","--condition=None","--quiet")
-    command("gcloud","iam","service-accounts","add-iam-policy-binding",email,"--project",project,
+    iam_binding("iam","service-accounts","add-iam-policy-binding",email,"--project",project,
             "--member=serviceAccount:"+project+".svc.id.goog["+NS+"/"+SYNC+"]",
             "--role=roles/iam.workloadIdentityUser","--condition=None","--quiet")
     # Token creation permission is limited to this read-only monitoring GSA itself.
-    command("gcloud","iam","service-accounts","add-iam-policy-binding",email,"--project",project,
+    iam_binding("iam","service-accounts","add-iam-policy-binding",email,"--project",project,
             "--member=serviceAccount:"+email,"--role=roles/iam.serviceAccountTokenCreator",
             "--condition=None","--quiet")
     ksa=obj("ServiceAccount",SYNC)

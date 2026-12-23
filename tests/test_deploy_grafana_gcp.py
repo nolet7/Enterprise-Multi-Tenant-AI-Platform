@@ -47,5 +47,31 @@ class GrafanaDeployTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             g.metric_scope({**S,"namespace":'foo"bar'})
 
+    def test_iam_quota_retries_only_binding(self):
+        from subprocess import CompletedProcess
+        throttle=CompletedProcess([],1,"",'{"code": 429, "reason": "RATE_LIMIT_EXCEEDED"}')
+        ok=CompletedProcess([],0,"","")
+        with patch.object(g.shutil,"which",return_value="gcloud"), patch.object(g.subprocess,"run",side_effect=[throttle,throttle,ok]) as run:
+            delays=[]
+            g.iam_binding("projects","add-iam-policy-binding","lab-project",sleep=delays.append,jitter=lambda a,b:0)
+            self.assertEqual(delays,[65,120])
+            self.assertEqual(run.call_count,3)
+
+    def test_iam_permission_error_not_retried(self):
+        from subprocess import CompletedProcess
+        with patch.object(g.shutil,"which",return_value="gcloud"), patch.object(g.subprocess,"run",return_value=CompletedProcess([],1,"",'{"code":403}')) as run:
+            with self.assertRaises(RuntimeError):
+                g.iam_binding("projects","add-iam-policy-binding","lab-project",sleep=lambda _:self.fail("unexpected retry"))
+            self.assertEqual(run.call_count,1)
+
+    def test_iam_persistent_quota_bounded(self):
+        from subprocess import CompletedProcess
+        with patch.object(g.shutil,"which",return_value="gcloud"), patch.object(g.subprocess,"run",return_value=CompletedProcess([],1,"","HttpError: {'status': 429}")) as run:
+            delays=[]
+            with self.assertRaisesRegex(RuntimeError,"rate limit persists"):
+                g.iam_binding("projects","add-iam-policy-binding","lab-project",sleep=delays.append,jitter=lambda a,b:0)
+            self.assertEqual(delays,[65,120,120])
+            self.assertEqual(run.call_count,4)
+
 if __name__=="__main__":
     unittest.main()
