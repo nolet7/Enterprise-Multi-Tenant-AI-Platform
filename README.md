@@ -82,3 +82,8 @@ The standard lab includes Human Resources, Finance, Enterprise Risk Management, 
 
 
 For the consolidated, review-gated deployment of all remaining milestones, follow [Finish the private enterprise deployment](docs/finish-deployment.md). This orchestrates the existing feature rollout and leaves independent agent approval and real production validation intact.
+
+
+### Final lab acceptance and billing validation
+
+After departmental releases, follow [Final enterprise lab acceptance](docs/final-enterprise-acceptance.md) for consolidated live inventory, runtime verification, finance-approved configuration, correlated billing job evidence, and separately reviewed SSO, capacity, DR and rollback gates.

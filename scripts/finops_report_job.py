@@ -57,6 +57,8 @@ def main():
         bigquery.ScalarQueryParameter("project","STRING",os.environ["BILLING_PLATFORM_PROJECT"])],
         maximum_bytes_billed=int(os.getenv("BILLING_MAX_BYTES","10000000000")))
     rows=list(bq.query(billing_sql(os.environ["BILLING_EXPORT_TABLE"]),job_config=config).result(timeout=180))
+    if not rows:
+        raise ValueError("No GCP billing export rows for the configured project and invoice month; retry after export arrives")
     gcs=storage.Client()
     files=[]
     for blob in gcs.list_blobs(os.environ["BILLING_INVOICE_BUCKET"],prefix=f"approved/{month}/"):
@@ -66,6 +68,10 @@ def main():
     result=combine(rows,files,month)
     result["generated_at"]=datetime.now(timezone.utc).isoformat()
     result["invoice_files"]=len(files)
+    result["gcp_service_currency_rows"]=len(rows)
+    result["invoice_completeness_verified"]=False
+    if os.getenv("BILLING_VALIDATION_RUN_ID"):
+        result["validation_run_id"]=os.environ["BILLING_VALIDATION_RUN_ID"]
     target=gcs.bucket(os.environ["BILLING_REPORT_BUCKET"]).blob(f"reports/{month}.json")
     target.upload_from_string(json.dumps(result,indent=2),content_type="application/json",timeout=60)
     print("Billing report published for",month)

@@ -2,6 +2,7 @@
 import argparse
 import asyncio
 import json
+import math
 import os
 import statistics
 import time
@@ -9,10 +10,25 @@ from collections import Counter
 from urllib.parse import urlparse
 import httpx
 
+def acceptance_failures(report, args):
+    failures = []
+    for argument, key, minimum in (("min_duration", "seconds", True), ("min_rps", "requests_per_second", True),
+                                    ("max_p95_ms", "p95_ms", False), ("max_p99_ms", "p99_ms", False)):
+        limit = getattr(args, argument, None)
+        if limit is not None and (report[key] is None or (report[key] < limit if minimum else report[key] > limit)):
+            failures.append(argument)
+    return failures
+
 async def run(args):
     if any(urlparse(url).hostname not in ("localhost","127.0.0.1","::1") for url in [args.url,args.secondary_url or args.url]):
         raise SystemExit("Use an authorized disposable lab via local port-forward. Live endpoints are disabled.")
     sustained=getattr(args,"confirm_sustained",False)
+    for name in ("min_duration", "min_rps", "max_p95_ms", "max_p99_ms"):
+        value = getattr(args, name, None)
+        if value is not None and (not math.isfinite(value) or value <= 0):
+            raise SystemExit("Acceptance thresholds must be finite and positive")
+    if getattr(args,"min_duration",None) and (not args.duration or args.min_duration > args.duration):
+        raise SystemExit("Minimum duration requires a sufficient --duration")
     if not 1 <= args.tenants <= 100 or not 1 <= args.concurrency <= 100 or not 1 <= args.requests <= (1000000 if sustained else 100000):
         raise SystemExit("Invalid load limits")
     if args.noisy_share and args.tenants<2: raise SystemExit("Noisy scenario needs at least two tenants")
@@ -65,12 +81,13 @@ async def run(args):
         await asyncio.gather(*(worker() for _ in range(args.concurrency)))
         duration=time.perf_counter()-start
         sorted_ms=sorted(latencies)
-        def percentile(p): return round(sorted_ms[min(len(sorted_ms)-1,int((len(sorted_ms)-1)*p))],2)
+        def percentile(p): return round(sorted_ms[min(len(sorted_ms)-1,int((len(sorted_ms)-1)*p))],2) if sorted_ms else None
         report={"tenants":args.tenants,"requests":len(latencies),"concurrency":args.concurrency,
                 "responses":dict(codes),"quiet_responses":dict(quiet_codes),"noisy_responses":dict(noisy_codes),"evidence_errors":evidence_errors,"seconds":round(duration,3),
                 "requests_per_second":round(len(latencies)/duration,2),"p50_ms":percentile(.5),"p95_ms":percentile(.95),"p99_ms":percentile(.99)}
+        report["acceptance_threshold_failures"] = acceptance_failures(report, args)
         print(json.dumps(report,indent=2))
-        if not latencies or evidence_errors or (args.noisy_share and (quiet_codes.get("200",0)!=sum(quiet_codes.values()) or any(k not in ("200","429") for k in noisy_codes) or noisy_codes.get("429",0)==0)) or (not args.noisy_share and codes.get("200")!=len(latencies)):
+        if report["acceptance_threshold_failures"] or not latencies or evidence_errors or (args.noisy_share and (quiet_codes.get("200",0)!=sum(quiet_codes.values()) or any(k not in ("200","429") for k in noisy_codes) or noisy_codes.get("429",0)==0)) or (not args.noisy_share and codes.get("200")!=len(latencies)):
             raise SystemExit(1)
 
 if __name__=="__main__":
@@ -79,6 +96,10 @@ if __name__=="__main__":
     parser.add_argument("--secondary-url")
     parser.add_argument("--confirm-sustained",action="store_true",help="Confirm a disposable authorized lab for up to 60 minutes and 1M requests")
     parser.add_argument("--duration",type=float,default=0,help="stop after seconds or request cap")
+    parser.add_argument("--min-duration",type=float,help="Fail if measured duration is shorter than this many seconds")
+    parser.add_argument("--min-rps",type=float,help="Fail below approved minimum requests/sec")
+    parser.add_argument("--max-p95-ms",type=float,help="Fail above approved p95 latency")
+    parser.add_argument("--max-p99-ms",type=float,help="Fail above approved p99 latency")
     parser.add_argument("--noisy-share",type=float,default=0,help="fraction of traffic aimed at tenant zero; expects 429s only there")
     parser.add_argument("--tenants",type=int,default=20)
     parser.add_argument("--requests",type=int,default=500)
