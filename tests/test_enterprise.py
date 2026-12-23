@@ -70,6 +70,22 @@ class EnterpriseTests(unittest.TestCase):
         self.assertEqual(self.post("/v1/ingestion-jobs/process",self.token,{})["status"],"completed")
         self.assertEqual(self.post("/v1/ingestion-jobs/process",self.token,{})["status"],"idle")
         self.assertIn("parking is free",self.post(self.path+"/query",self.token,{"question":"parking"})["answer"])
+    def test_targeted_ingestion_preserves_tenant_and_job_scope(self):
+        jobs=[]
+        for title in ("First", "Second"):
+            r=self.client.post(self.path+"/ingestion-jobs",headers=self.h(self.token),json={"title":title,"text":"Synthetic departmental document: "+title})
+            self.assertEqual(r.status_code,202)
+            jobs.append(r.json()["id"])
+        process=self.client.app.state.process_ingestion
+        self.assertEqual(process(self.b["token"],jobs[1])["status"],"idle")
+        self.assertEqual(process(self.token,"missing-job")["status"],"idle")
+        result=process(self.token,jobs[1])
+        self.assertEqual((result["status"],result["id"]),("completed",jobs[1]))
+        self.assertEqual(process(self.token,jobs[1])["status"],"idle")
+        result=process(self.token)
+        self.assertEqual((result["status"],result["id"]),("completed",jobs[0]))
+        self.assertEqual(process(self.token)["status"],"idle")
+
     def test_semantic_adapter(self):
         transport=httpx.MockTransport(lambda r:httpx.Response(200,json={"data":[{"index":0,"embedding":[1.0]+[0.0]*383}]}))
         self.assertEqual(len(Embedder("https://embed.example/v1","", "semantic",transport).encode(["hello"])[0]),384)

@@ -507,7 +507,10 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
         now=int(time.time()); lease=uid()
         with db.write(p["tenant"]) as con:
             con.execute("UPDATE ingestion_jobs SET status='failed',body='' WHERE tenant=? AND status='running' AND lease_until<? AND attempts>=3",(p["tenant"],now))
-            row=con.execute("SELECT * FROM ingestion_jobs WHERE tenant=? AND attempts<3 AND (status IN ('queued','running') AND lease_until<=?)"+(" AND id=?" if job_id else "")+" ORDER BY id LIMIT 1",(p["tenant"],now,job_id) if job_id else (p["tenant"],now)).fetchone()
+            if job_id:
+                row=con.execute("SELECT * FROM ingestion_jobs WHERE tenant=? AND attempts<3 AND status IN ('queued','running') AND lease_until<=? AND id=? ORDER BY id LIMIT 1",(p["tenant"],now,job_id)).fetchone()
+            else:
+                row=con.execute("SELECT * FROM ingestion_jobs WHERE tenant=? AND attempts<3 AND status IN ('queued','running') AND lease_until<=? ORDER BY id LIMIT 1",(p["tenant"],now)).fetchone()
             if not row: return {"status":"idle"}
             con.execute("UPDATE ingestion_jobs SET status='running',attempts=attempts+1,lease_until=?,lease_token=? WHERE tenant=? AND id=?",(now+120,lease,p["tenant"],row["id"]))
         try:
