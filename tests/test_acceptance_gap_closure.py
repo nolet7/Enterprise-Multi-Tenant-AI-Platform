@@ -49,6 +49,11 @@ class GapTests(unittest.TestCase):
         rows=[{"department":d,"role":r,"username":d+"-"+r,"password":"synthetic"} for d in DEPARTMENTS for r in ROLES]
         self.assertEqual(len(validate_accounts(rows)),24)
         with self.assertRaises(ValueError):validate_accounts(rows[:-1]+[rows[0]])
+    def test_pitr_timestamp_requires_past_utc(self):
+        from scripts.run_managed_pitr import recovery_time
+        self.assertEqual(recovery_time("2020-01-01T00:00:00Z").year,2020)
+        with self.assertRaises(ValueError):recovery_time("2020-01-01")
+        with self.assertRaises(ValueError):recovery_time("2999-01-01T00:00:00Z")
     def test_finops_requires_all_actual_providers(self):
         r={"month":"2026-12","currency":"USD","invoice_total":"10.01","by_service":[{"provider":"gcp","net_cost_usd":"10.00"},{"provider":"openrouter","net_cost_usd":"0.01"}]}
         e={"month":"2026-12","currency":"USD","totals":{"gcp":{"usd":"10.00","reference":"invoice A"},"openrouter":{"usd":"0.02","reference":"invoice B"}}}
