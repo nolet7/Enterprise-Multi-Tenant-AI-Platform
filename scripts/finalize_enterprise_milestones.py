@@ -45,17 +45,36 @@ def status(folder, project, release_sha):
     record("local_oidc",all(identity.get(k) is True for k in ("identity_probe_pass","cleanup_pass","tls_verified","wrong_pkce_rejected")) and identity.get("cross_tenant_denials")==56,"identity-local.json","synthetic real provider HTTP contract; not live SSO")
     signed=cloud("signed-release-verification.json")
     record("signed_deployed_spec",signed.get("release_sha")==release_sha and signed.get("attestation_verified") is True and signed.get("signed_deployed_spec_verified") is True,"signed-release-verification.json","verified signature plus exact deployment spec; independent CI still required")
-    # Never promote local observations or unsigned files into independent release certification.
-    for name,scope in {
-        "signed_provenance":"verify trusted attestation of target image, plus commit CI",
-        "live_sso":"private DNS/TLS, real browser and role binding acceptance",
-        "billing_reconciliation":"actual export rows, provider invoice and independent reconciliation",
-        "gke_sustained_capacity":"approved isolated cloud workload",
-        "managed_cloud_sql_dr":"isolated managed recovery and failover with measured RTO/RPO",
-        "security_review":"independent security and tenant boundary review",
-        "rollback_and_governance":"reviewed rollback and knowledge governance exercise",
-    }.items():
+    # Exact source release: CI and verified attestation are independent observations.
+    ci=cloud("release-ci-verification.json")
+    ci_ok=ci.get("release_sha")==release_sha and ci.get("commit_specific_ci_verified") is True and all(ci.get("workflows",{}).get(w) for w in ("ci.yml","gcp-validation.yml"))
+    record("signed_provenance",ci_ok and signed.get("release_sha")==release_sha and signed.get("attestation_verified") is True,"release-ci-verification.json + signed-release-verification.json","exact source CI and cryptographic artifact attestation; deployment is separate")
+    if ci_ok:gates["signed_provenance"]["technical_evidence"]="release-ci-verification.json (commit CI passed; signed artifact still separate)"
+    live=cloud("live-sso-verification.json")
+    live_ok=(live.get("release_sha")==release_sha and all(live.get(k) is True for k in ("browser_login_pass","tls_verified","password_login_disabled")) and live.get("tenant_role_matches")==24 and live.get("cross_tenant_denials")==56)
+    from scripts.record_enterprise_review import verify_record
+    scopes={"live_sso":"real private browser and 24 role/56 document-denial checks; independent disablement review required", "billing_reconciliation":"actual export rows, provider invoice and independent reconciliation", "gke_sustained_capacity":"approved isolated cloud workload and telemetry review", "managed_cloud_sql_dr":"isolated managed recovery and failover with measured RTO/RPO", "security_review":"independent security and tenant boundary review", "rollback_and_governance":"reviewed rollback and knowledge governance exercise"}
+    for name,scope in scopes.items():
         record(name,False,None,scope)
+        receipt=folder/"reviews"/release_sha/(name+".json")
+        if verify_record(read(receipt.parent,receipt.name),project,release_sha,name,folder):
+            gates[name].update(status="review_recorded",source=str(receipt.relative_to(folder)))
+        # Machine evidence is useful before a reviewer signs, but not equivalent.
+        if name=="live_sso" and live_ok:
+            gates[name]["technical_evidence"]="live-sso-verification.json"
+            if gates[name]["status"]=="pending":gates[name]["status"]="technical_observed"
+    billing=cloud("billing-validation.json")
+    if billing.get("gcp_export_present") is True:
+        gates["billing_reconciliation"]["technical_evidence"]="billing-validation.json (export delivery only)"
+    recon=cloud("finops-reconciliation.json")
+    if recon.get("release_sha")==release_sha and recon.get("within_tolerance") is True:
+        gates["billing_reconciliation"]["technical_evidence"]="finops-reconciliation.json (arithmetic comparison; finance review required)"
+    cap=read(folder,"cloud-capacity.json")
+    if cap.get("load_pass") is True and cap.get("project")!=project and cap.get("report",{}).get("seconds",0)>=1799:
+        gates["gke_sustained_capacity"]["technical_evidence"]="cloud-capacity.json (sandbox observation; release scope and telemetry require review)"
+    dr=read(folder,"managed-dr-controlplane.json")
+    if dr.get("project")!=project and all(dr.get(k) is True for k in ("restore_operation_pass","failover_operation_pass")):
+        gates["managed_cloud_sql_dr"]["technical_evidence"]="managed-dr-controlplane.json (control-plane only; data and PITR unverified)"
     return {"observed_at":datetime.now(timezone.utc).isoformat(),"project":project,
             "release_sha":release_sha,"gates":gates,"production_certified":False,
             "scope":"Local evidence index; files are untrusted operator observations, not signed proof or fresh checks."}
