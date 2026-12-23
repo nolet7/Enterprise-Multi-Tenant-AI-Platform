@@ -71,6 +71,8 @@ jobs:
         run: |
           helm template lsk-platform deploy/helm/lsk-platform -f deploy/gcp/values.yaml -f deploy/gcp/enterprise-access.values.example.yaml --set enterpriseAccess.enabled=false --set enterpriseAccess.verifierOnly=true --set scale.labPasswordLogin=true --set-string cloudSql.connectionName=demo:us-central1:lsk-ai --set-string image.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa >/tmp/staged-oidc.yaml
           python -c 'import yaml; ds=[d for d in yaml.safe_load_all(open("/tmp/staged-oidc.yaml")) if d]; assert not any(d["kind"]=="Ingress" for d in ds); oidc=next(d["data"] for d in ds if d["kind"]=="ConfigMap" and d["metadata"]["name"]=="lsk-platform-oidc"); assert set(oidc)=={"OIDC_ISSUER","OIDC_AUDIENCE","OIDC_JWKS_URL"}; scale=next(d["data"] for d in ds if d["kind"]=="ConfigMap" and d["metadata"]["name"]=="lsk-platform-scale"); assert scale["LAB_PASSWORD_LOGIN"]=="1"'
+      - name: Validate pinned private ingress chart schema and listener
+        run: python -m scripts.deploy_private_ingress plan --project schema-test --chart-version 43.3.1 --source-cidr 10.60.0.0/20 --source-cidr 10.64.0.0/14
   private-identity-lab:
     runs-on: ubuntu-latest
     timeout-minutes: 25
