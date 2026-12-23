@@ -1,0 +1,59 @@
+name: Signed GCP release candidate
+on:
+  push:
+    tags: ['signed-release-*']
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    environment: signed-gcp-release
+    env:
+      IMAGE: us-central1-docker.pkg.dev/ai-platform-lab-509800/lsk-ai/platform
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test exact source
+        run: |
+          python -m pip install -r requirements.txt
+          python -m unittest discover -s tests -v
+          python -m evaluation.run
+      - name: Federated registry authentication
+        id: auth
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_RELEASE_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_RELEASE_SERVICE_ACCOUNT }}
+          token_format: access_token
+          create_credentials_file: false
+      - name: Registry login
+        env:
+          ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: |
+          printf '%s' "$ACCESS_TOKEN" | docker login -u oauth2accesstoken --password-stdin https://us-central1-docker.pkg.dev
+      - name: Build and publish candidate (never deploy)
+        id: image
+        run: |
+          set -euo pipefail
+          docker buildx build --platform linux/amd64 --push --tag "$IMAGE:ci-$GITHUB_SHA" --metadata-file /tmp/build.json .
+          digest=$(jq -er '."containerimage.digest"' /tmp/build.json)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Attest candidate image
+        uses: actions/attest@v4
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.image.outputs.digest }}
+          push-to-registry: true
+      - name: Record candidate
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          echo "Verified workflow candidate: $IMAGE@$DIGEST" >> "$GITHUB_STEP_SUMMARY"
+          echo "Source: $GITHUB_SHA; deployment is a separate reviewed operation." >> "$GITHUB_STEP_SUMMARY"
