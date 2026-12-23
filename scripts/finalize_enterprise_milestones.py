@@ -75,6 +75,9 @@ def status(folder, project, release_sha):
     dr=read(folder,"managed-dr-controlplane.json")
     if dr.get("project")!=project and all(dr.get(k) is True for k in ("restore_operation_pass","failover_operation_pass")):
         gates["managed_cloud_sql_dr"]["technical_evidence"]="managed-dr-controlplane.json (control-plane only; data and PITR unverified)"
+    pitr=read(folder,"managed-pitr-controlplane.json")
+    if pitr.get("project")!=project and pitr.get("pitr_controlplane_pass") is True:
+        gates["managed_cloud_sql_dr"]["pitr_technical_evidence"]="managed-pitr-controlplane.json (clone only; recovered data and RPO unverified)"
     return {"observed_at":datetime.now(timezone.utc).isoformat(),"project":project,
             "release_sha":release_sha,"gates":gates,"production_certified":False,
             "scope":"Local evidence index; files are untrusted operator observations, not signed proof or fresh checks."}
