@@ -64,6 +64,7 @@ def main():
     p.add_argument("--prepare-identity",action="store_true",help="Opt in to approved DNS/TLS and Keycloak deployment; never cut over Studio")
     p.add_argument("--configure-billing",action="store_true",help="Save billing config only if actual unique export table exists")
     p.add_argument("--verify-agents",action="store_true",help="Explicitly re-run live tests; may consume quotas/provider budget")
+    p.add_argument("--verify-ci",action="store_true",help="Query exact deployed source GitHub workflow runs (read-only)")
     p.add_argument("--verify-signed",action="store_true",help="Verify prebuilt attested image and deployment pins")
     p.add_argument("--apply",action="store_true")
     a=p.parse_args()
@@ -129,6 +130,8 @@ def execute(a,base,s,ctx):
         if not path.exists():save(path,cfg)
         return {"status":"prepared","table":table,"reason":"Use reviewed Terraform plan and billing-run; invoice completeness separate"}
     task("billing",billing)
+    if a.verify_ci or a.verify_signed:
+        task("release_ci",lambda:run_module("scripts.verify_release_ci","--project",a.project,"--release-sha",a.release_sha))
     if a.verify_signed:
         task("signed_release",lambda:run_module("scripts.verify_signed_release","--project",a.project,"--release-sha",a.release_sha))
     if a.verify_agents:
@@ -136,7 +139,7 @@ def execute(a,base,s,ctx):
     save(PRIVATE/"enterprise-completion.json",build_report(a.project,a.release_sha,rows))
     print("Remaining gates:")
     for k,v in status(PRIVATE,a.project,a.release_sha)["gates"].items():
-        if v["status"]!="observed": print("-",k+":",v["scope"])
+        if v["status"] not in ("observed","review_recorded"): print("-",k+":",v["scope"])
     print("No production readiness certification; inspect receipt for blocked or incomplete work.")
     if any(r["status"]=="failed_or_unavailable" for r in rows): raise SystemExit(1)
 
