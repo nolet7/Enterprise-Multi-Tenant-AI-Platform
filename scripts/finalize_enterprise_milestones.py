@@ -43,6 +43,8 @@ def status(folder, project, release_sha):
     record("alert_receipt",alert.get("alert_notification_delivery_verified") is True and alert.get("test_policy_removed") is True,"alert-notification-receipt.json","operator receipt attestation")
     record("local_resilience",all(local.get(k) is True for k in ("load_pass","logical_restore_pass","cleanup_pass")),"resilience-local.json","local synthetic load and logical restore only")
     record("local_oidc",all(identity.get(k) is True for k in ("identity_probe_pass","cleanup_pass","tls_verified","wrong_pkce_rejected")) and identity.get("cross_tenant_denials")==56,"identity-local.json","synthetic real provider HTTP contract; not live SSO")
+    signed=cloud("signed-release-verification.json")
+    record("signed_deployed_spec",signed.get("release_sha")==release_sha and signed.get("attestation_verified") is True and signed.get("signed_deployed_spec_verified") is True,"signed-release-verification.json","verified signature plus exact deployment spec; independent CI still required")
     # Never promote local observations or unsigned files into independent release certification.
     for name,scope in {
         "signed_provenance":"verify trusted attestation of target image, plus commit CI",
