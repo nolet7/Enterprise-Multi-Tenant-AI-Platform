@@ -166,3 +166,12 @@ gh attestation verify "oci://us-central1-docker.pkg.dev/ai-platform-lab-509800/l
 Only a subsequent reviewed digest-pinned deployment of that exact verified
 artifact counts as signed deployed provenance. Do not claim the already running
 locally built image was signed retroactively.
+
+The read-only wrapper resolves the exact CI tag and verifies deployment pins:
+
+```bash
+python -m scripts.verify_signed_release --project ai-platform-lab-509800 --release-sha ACTUAL_SOURCE_SHA
+```
+
+The report distinguishes signed candidate provenance from deployed specification
+match. No cluster changes are performed by the wrapper.
