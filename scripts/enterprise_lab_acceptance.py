@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -181,7 +182,12 @@ def main():
     record = collect(s, context, base)
     print(json.dumps(record, indent=2))
     if a.phase == "verify" and record["inventory_pass"]:
-        module("scripts.automate_department_delivery","verify","--url",base,"--apply")
+        try:
+            module("scripts.automate_department_delivery","verify","--url",base,"--apply")
+        except subprocess.CalledProcessError:
+            record["department_runtime_and_document_list_isolation"] = "failed_or_incomplete"
+            save(a.output or PRIVATE/"enterprise-lab-inventory.json", record)
+            raise SystemExit("Runtime verification incomplete; inspect the specific department error above. No acceptance pass recorded.") from None
         record["department_runtime_and_document_list_isolation"] = "passed"
     if a.phase == "verify":
         save(a.output or PRIVATE/"enterprise-lab-inventory.json", record)

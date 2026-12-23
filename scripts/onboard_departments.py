@@ -29,6 +29,37 @@ DEPARTMENTS = [
     ("ops", "Operations", "Operations Intelligence"),
 ]
 
+# Only known platform admission messages are exposed; never print arbitrary
+# upstream response content (which may include sensitive information).
+ADMISSION_DETAILS = {
+    "Tenant inference rate exceeded": "tenant request rate; retry after the next UTC minute",
+    "Shared provider circuit open": "provider circuit open; inspect provider health before retrying",
+    "Shared provider recovery probe in progress": "provider recovery probe; wait for the advised interval",
+    "Shared provider concurrency limit": "shared provider concurrency limit; wait for the advised interval",
+    "Shared provider rate limit": "shared provider rate; retry after the advised interval",
+    "Tenant paid-call rate limit": "tenant paid-call rate; retry after the advised interval",
+    "Daily usage quota exceeded": "daily application usage quota; inspect /v1/usage and wait for the UTC day reset or obtain approved capacity",
+    "Monetary AI budget exceeded": "monetary AI budget; inspect /v1/finops/summary and obtain finance approval if a change is needed",
+    "Ingestion queue full": "ingestion queue capacity; wait for current jobs",
+    "Department evaluation queue full": "evaluation queue capacity; wait for current jobs",
+    "Too many sign-in attempts; try again in a minute": "sign-in limit; wait before retrying",
+}
+
+def admission_diagnostic(exc):
+    if exc.code != 429:
+        return ""
+    reason = "admission reason unavailable; inspect scoped usage and budget"
+    try:
+        detail = json.loads(exc.read(4096)).get("detail")
+        if isinstance(detail, str):
+            reason = ADMISSION_DETAILS.get(detail, reason)
+    except (ValueError, AttributeError, OSError):
+        pass
+    retry = exc.headers.get("Retry-After", "") if exc.headers else ""
+    if retry.isascii() and retry.isdigit() and len(retry) <= 6:
+        reason += f"; Retry-After: {retry} seconds"
+    return " (" + reason + ")"
+
 def api(base, method, path, token=None, data=None):
     headers = {"Content-Type": "application/json"}
     if token:
@@ -38,7 +69,7 @@ def api(base, method, path, token=None, data=None):
         with LOCAL_HTTP.open(Request(base + path, data=payload, method=method, headers=headers), timeout=30) as result:
             return json.load(result)
     except HTTPError as exc:
-        raise RuntimeError(f"{method} {path}: HTTP {exc.code}") from None
+        raise RuntimeError(f"{method} {path}: HTTP {exc.code}" + admission_diagnostic(exc)) from None
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
