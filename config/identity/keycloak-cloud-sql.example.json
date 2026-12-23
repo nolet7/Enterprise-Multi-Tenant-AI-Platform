@@ -1,0 +1,13 @@
+{
+  "id_host": "id.example.com",
+  "studio_host": "agents.example.com",
+  "ingress_class": "lsk-private",
+  "ingress_namespace": "lsk-ingress",
+  "tls_secret": "keycloak-tls",
+  "database_secret": "keycloak-db",
+  "bootstrap_secret": "keycloak-bootstrap",
+  "image": "quay.io/keycloak/keycloak@sha256:REPLACE_WITH_REVIEWED_DIGEST",
+  "cloud_sql_connection": "ai-platform-lab-509800:us-central1:lsk-ai",
+  "proxy_image": "gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:REPLACE_WITH_REVIEWED_DIGEST",
+  "service_account": "lsk-keycloak"
+}
