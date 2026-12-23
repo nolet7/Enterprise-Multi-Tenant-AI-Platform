@@ -94,7 +94,10 @@ class DepartmentRelease:
         print(f"{env}: {len(spec['tests'])} runtime tests passed")
 
     def submit(self, model, update_existing=False):
-        spec = desired_spec(self.bundle, model)
+        return self.submit_spec(desired_spec(self.bundle, model), update_existing)
+
+    def submit_spec(self, spec, update_existing=False):
+        """Submit an explicitly selected immutable configuration without approving production."""
         if not self.path:
             created = self.call("POST", self.root, {"name": self.bundle["agent"], "spec": spec})
             self.path = self.root + "/" + created["id"]
