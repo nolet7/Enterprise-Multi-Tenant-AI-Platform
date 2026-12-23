@@ -138,3 +138,31 @@ load, provider invoice reconciliation and independent security review. The exist
 live source DB is never failed over or restored by this automation. No signed
 attestation is inferred from a digest match or local Docker build. No reviewer
 signoff is generated from local observations.
+
+### Signed release candidate automation
+
+The signed-release workflow is opt-in via a reviewed `signed-release-*` tag, not
+an ordinary push. Configure GitHub environment `signed-gcp-release`, require
+reviewers and protect release tags; set environment variables
+GCP_RELEASE_WIF_PROVIDER (full provider resource with project number) and
+GCP_RELEASE_SERVICE_ACCOUNT (dedicated registry publisher). Configure GCP
+Workload Identity Federation to trust the exact repository ID, approved workflow
+and protected environment/tag policy; grant only Artifact Registry writer on
+the release repository and service account impersonation for that restricted
+principal. Do not grant cluster or project administrator rights. GitHub artifact
+attestation eligibility depends on repository visibility and plan; confirm before
+use. Never put a service-account JSON key into GitHub.
+
+The workflow tests the exact checkout, builds a new candidate tag ci-<Git SHA>,
+publishes and attests its digest; it does not overwrite the existing release tag
+or deploy it. Check existing GCP validation/CI for the same commit as additional
+evidence. Authenticate GitHub CLI and Docker for the registry, then verify the
+actual candidate digest, reviewed source SHA and signer workflow:
+
+```bash
+gh attestation verify "oci://us-central1-docker.pkg.dev/ai-platform-lab-509800/lsk-ai/platform@sha256:ACTUAL_DIGEST" --repo nolet7/Enterprise-Multi-Tenant-AI-Platform --signer-workflow nolet7/Enterprise-Multi-Tenant-AI-Platform/.github/workflows/signed-release.yml --source-digest ACTUAL_SOURCE_SHA
+```
+
+Only a subsequent reviewed digest-pinned deployment of that exact verified
+artifact counts as signed deployed provenance. Do not claim the already running
+locally built image was signed retroactively.
