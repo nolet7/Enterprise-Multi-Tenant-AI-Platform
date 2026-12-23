@@ -14,7 +14,7 @@ Optional: `--department risk` (repeat to select multiple) for a scoped run. With
 ```bash
 python -m scripts.automate_department_delivery review-plan
 ```
-This is read-only to the API and saves a private, expiring review plan at `~/.lsk-ai/department-release-review.json`. It captures exact department, application, requester/admin IDs, release IDs/versions, knowledge and deployment revisions, evaluated immutable spec, specification hash, model and evaluation sequence/results. Open the local plan and review the actual specifications and outcomes before proceeding. It may contain instructions and test questions; keep it private. No token is saved. If there are no pending releases, no approval is necessary.
+This is read-only to the API and saves a private, expiring review plan at `~/.lsk-ai/department-release-review.json`. It captures exact department, application, requester/admin IDs, release IDs/versions, knowledge and deployment revisions, evaluated immutable spec, specification hash, model and evaluation sequence/results. Open the local plan and review the actual specifications and outcomes before proceeding. It may contain instructions and test questions; keep it private. No token is saved. If there are no pending releases, no approval is necessary. Running approve with a valid, unexpired empty plan is a successful no-op (exit code 0); malformed or expired plans still fail.
 
 ## 3. Explicit administrator batch approval
 ```bash

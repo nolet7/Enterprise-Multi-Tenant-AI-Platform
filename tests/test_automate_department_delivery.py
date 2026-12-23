@@ -1,10 +1,14 @@
 """Offline tests for forward recovery and exact, separate batch review."""
 from copy import deepcopy
+import json
+from pathlib import Path
+import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
 from scripts.automate_department_delivery import (
-    reconcile, build_plan, validate_plan, approve_plan
+    reconcile, build_plan, validate_plan, approve_plan, main
 )
 from scripts.release_department_agents import DepartmentRelease, desired_spec
 from test_department_release_cli import BUNDLE, RECORD, DOCS, Service
@@ -34,6 +38,30 @@ class AutomationTests(unittest.TestCase):
         with patch("scripts.release_department_agents.existing_documents", return_value=DOCS):
             reconcile(c)
         return s, c
+
+    def test_valid_empty_plan_successful_noop(self):
+        plan = build_plan(BASE, {}, now=100)
+        self.assertEqual(validate_plan(BASE, plan, {}, now=101), {})
+        self.assertIsNone(approve_plan(BASE, plan, {}, now=101))
+        with self.assertRaisesRegex(ValueError, "expired"):
+            approve_plan(BASE, plan, {}, now=1901)
+        with self.assertRaisesRegex(ValueError, "different API"):
+            approve_plan("http://localhost:8000", plan, {}, now=101)
+
+    def test_cli_empty_plan_does_not_load_credentials(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/"review.json"
+            path.write_text(json.dumps(build_plan(BASE, {}, now=int(time.time()))), encoding="utf-8")
+            with patch("sys.argv", ["automation", "approve", "--apply", "--plan", str(path)]):
+                with patch("scripts.automate_department_delivery.make_clients") as load:
+                    main()
+                    load.assert_not_called()
+
+    def test_missing_release_mapping_not_treated_as_empty(self):
+        plan = build_plan(BASE, {}, now=100)
+        del plan["releases"]
+        with self.assertRaisesRegex(ValueError, "Missing"):
+            approve_plan(BASE, plan, {}, now=101)
 
     def test_pending_is_preserved_without_reevaluation(self):
         s, c = self.pending()

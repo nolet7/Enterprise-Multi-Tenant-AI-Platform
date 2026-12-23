@@ -116,7 +116,7 @@ def validate_plan(base, plan, clients, now=None):
             or not 0 <= tick-created <= PLAN_TTL_SECONDS):
         raise ValueError("Review plan is expired or belongs to a different API; generate a fresh plan")
     rows = plan.get("releases")
-    if not isinstance(rows, dict) or not rows or set(rows) != set(clients):
+    if not isinstance(rows, dict) or set(rows) != set(clients):
         raise ValueError("Missing or mismatched reviewed departments")
     for department, client in clients.items():
         if review_snapshot(client) != rows[department]:
@@ -127,6 +127,9 @@ def validate_plan(base, plan, clients, now=None):
 def approve_plan(base, plan, clients, now=None):
     # Validate the whole batch before the first write, then recheck each entry immediately before its write.
     rows = validate_plan(base, plan, clients, now)
+    if not rows:
+        print("No pending production releases; nothing to approve. Success (no changes).")
+        return
     for department, entry in rows.items():
         client = clients[department]
         if review_snapshot(client) != entry:
@@ -181,10 +184,12 @@ def main():
         p.error("Review plan must remain outside Git")
     if a.phase == "approve":
         plan = json.loads(plan_path.read_text(encoding="utf-8"))
-        departments = list(plan.get("releases", {}))
-        if not departments or not set(departments) <= set(APPLICATIONS):
-            p.error("No valid reviewed releases to approve")
-        approve_plan(base, plan, make_clients(folder, departments, base))
+        rows = plan.get("releases")
+        if not isinstance(rows, dict) or not set(rows) <= set(APPLICATIONS):
+            p.error("Invalid reviewed release plan")
+        departments = list(rows)
+        clients = make_clients(folder, departments, base) if departments else {}
+        approve_plan(base, plan, clients)
         return
     departments = a.department or list(APPLICATIONS)
     clients = make_clients(folder, departments, base)
