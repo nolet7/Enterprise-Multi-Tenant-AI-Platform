@@ -1,0 +1,140 @@
+# Private identity and remaining acceptance gates
+
+Target design: isolated Keycloak realm, public browser client with exact redirect and
+origin, authorization code + S256 PKCE, API-specific audience, server-side subject to
+tenant/role bindings, private TLS ingress, a dedicated PostgreSQL database with
+verified server TLS, and a separately reviewed operator cutover. Keycloak groups are
+organizational metadata, not platform authorization. Keep bootstrap and emergency
+access offline. No secrets or real users are stored in Git.
+
+## 1. Run the bounded local real-IdP drill first
+
+From the Git checkout with Docker Desktop running and Python cryptography installed
+(`pip install cryptography` if missing):
+
+```bash
+python -m scripts.run_private_identity_lab plan
+python -m scripts.run_private_identity_lab run --apply
+```
+
+This uses a random Compose project with an internal-only network and generated CA,
+server certificates and 24 synthetic passwords. It uses Keycloak dev mode with TLS
+and an isolated SQLite platform fixture; never use this profile for production.
+No host ports, cloud credentials or paid model calls. It checks eight tenants,
+24 subject mappings, wrong PKCE verifier rejection, callback state and token CORS,
+56 document-list access denials, viewer write denial and immediate platform binding
+revocation. The HTTP form probe is not a Chromium browser UI test. IdP logout/session
+revocation and expired access-token behavior must be separately reviewed. The
+output is ~/.lsk-ai/identity-local.json. The drill and its image are removed in finally.
+A failed cleanup is not a pass. Docker engine admins can inspect disposable credentials.
+
+## 2. Deploy the real private IdP after network and DB prerequisites
+
+Use the dedicated Traefik installer with an approved exact chart version and approved
+RFC1918 source ranges. The rendered chart is checked for an internal-only HTTPS
+load balancer, non-default class and no host ports. Review chart/image and charges.
+
+```bash
+python -m scripts.deploy_private_ingress plan --project ai-platform-lab-509800 --chart-version VERSION --source-cidr APPROVED_VPC_CIDR
+python -m scripts.deploy_private_ingress deploy --project ai-platform-lab-509800 --chart-version VERSION --source-cidr APPROVED_VPC_CIDR --apply --confirm-costs
+```
+
+Replace VERSION and APPROVED_VPC_CIDR with reviewed values; don't guess CIDRs.
+The installer requires PyYAML (included in typical platform dependencies). The
+load balancer and its backend are not publicly accessible by design, but the
+actual GKE service, firewall and client connectivity must be verified. Use Cloud DNS private zone records for separate
+Studio and IdP names, trusted TLS certificates for both, and approved VPC access
+(VPN or a private operator proxy/port-forward to the ingress on HTTPS with matching
+hostname resolution). Do not create an external ingress or change GKE authorized
+networks. An existing private LB or port-forward does not prove private DNS or TLS.
+
+The operator must provision/approve these dependencies: a NetworkPolicy-enforcing
+cluster, dedicated namespace lsk-identity, private ingress class and namespace,
+Keycloak DB DNS with a CA-matching certificate, separate PostgreSQL database named
+keycloak plus restricted DB user, and namespace-scoped Secrets. Use Secret Manager
+and approved provisioning to create the Secrets; don't pass passwords on a CLI.
+The DB secret keys are username, password, ca.crt. Bootstrap secret keys are username,
+password. The TLS secret is of type kubernetes.io/tls. Use upstream Keycloak digest
+reviewed by the operator. Separate Studio TLS Secret in lsk-platform is required.
+Do not reuse the platform's DB-owner credentials. Managed DB and load balancer add
+charges. Network policy limits inbound Keycloak HTTP to the approved ingress namespace;
+limit access to that namespace and manage egress/DB network rules independently.
+
+Copy config/identity/keycloak-private.example.json outside Git and fill actual values.
+Render and review:
+
+```bash
+python -m scripts.deploy_private_keycloak plan --project ai-platform-lab-509800 --config "$HOME/.lsk-ai/keycloak-private.json"
+```
+
+After prerequisites, explicitly deploy:
+
+```bash
+python -m scripts.deploy_private_keycloak deploy --project ai-platform-lab-509800 --config "$HOME/.lsk-ai/keycloak-private.json" --confirm-private-prerequisites --apply
+```
+
+The script creates a new realm/configuration and ClusterIP Service, starts one replica
+then scales to two after readiness, and refuses an existing deployment rather than
+overwriting a realm. It does not provision secrets, database, ingress controller,
+private DNS or the VPN. If partially created, inspect before retrying. Rotate/remove
+bootstrap credentials after provisioning a separate approved admin; enable regular DB
+backups and test restore. The private operator must review realm, client settings,
+TLS, headers, Keycloak admin access, capacity, cache discovery and live browser login.
+Provision actual users and MFA according to organization policy.
+
+## 3. Stage verifier, bind reviewed real users, then cut over
+
+Copy the suggested platform profile printed by the plan to ~/.lsk-ai/private-oidc.json;
+replace with actual TLS Secret name in lsk-platform. Confirm DNS and trust from both
+workstation and workload. Run:
+
+```bash
+python -m scripts.enable_enterprise_access --project ai-platform-lab-509800 --config "$HOME/.lsk-ai/private-oidc.json" --preflight
+python -m scripts.enable_enterprise_access --project ai-platform-lab-509800 --config "$HOME/.lsk-ai/private-oidc.json" --stage --apply
+```
+
+Stage adds only issuer/audience/JWKS to the verifier (no new ingress, no password
+login change); Helm atomic rollout may break the old port-forward, reconnect.
+Create approved mapping JSON outside Git with actual immutable IdP subject IDs, e.g.
+one row {"department":"hr","role":"viewer","subject":"actual-issuer-subject"}.
+Do not treat group names, email or username as immutable subject IDs.
+
+```bash
+python -m scripts.bind_enterprise_subjects --mapping "$HOME/.lsk-ai/oidc-subjects.json" --url http://127.0.0.1:8003
+BOOTSTRAP_TOKEN="$(gcloud secrets versions access latest --secret=lsk-ai-bootstrap --project=ai-platform-lab-509800)" python -m scripts.bind_enterprise_subjects --mapping "$HOME/.lsk-ai/oidc-subjects.json" --url http://127.0.0.1:8003 --apply
+```
+
+The receipt records each completed binding and grant; no credentials. Duplicate
+subjects or partial failure require review, not automatic rebind. Test real access
+tokens using private port-forward and tenant boundaries. Test IdP client PKCE/CORS
+and browser flow in a separate approved staging endpoint before final cutover.
+Retain private emergency access and Helm revision; only after approval:
+
+```bash
+python -m scripts.enable_enterprise_access --project ai-platform-lab-509800 --config "$HOME/.lsk-ai/private-oidc.json" --confirm-private-sso --apply
+```
+
+Confirm Studio SSO login, actual 24 role mappings as applicable, cross-tenant
+denials, disabling accounts, token lifetime, rollback and audit. Never claim that
+Keycloak account disablement instantly revokes already issued offline JWTs; remove
+the platform subject binding for immediate platform access revocation.
+
+## 4. Other milestones
+
+```bash
+python -m scripts.finalize_enterprise_milestones billing --project ai-platform-lab-509800
+python -m scripts.finalize_enterprise_milestones status --project ai-platform-lab-509800 --release-sha YOUR_FULL_DEPLOYED_IMAGE_RELEASE_GIT_SHA
+```
+
+Billing checks print a short result to avoid Windows terminal truncation. Enable
+detailed usage export in the billing account; do not fabricate a table or invoice.
+Then use existing enterprise_lab_acceptance billing-config and reviewed
+complete_gcp_release plan/apply with billing-config; verify billing-run.
+
+The evidence index is read-only and explicitly not certification. Use existing
+production evidence checklist for signed image provenance, managed Cloud SQL
+restore/PITR/failover in a separate approved sandbox, 30–60 minute representative
+load, provider invoice reconciliation and independent security review. The existing
+live source DB is never failed over or restored by this automation. No signed
+attestation is inferred from a digest match or local Docker build. No reviewer
+signoff is generated from local observations.
