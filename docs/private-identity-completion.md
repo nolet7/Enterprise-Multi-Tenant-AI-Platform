@@ -48,7 +48,34 @@ Studio and IdP names, trusted TLS certificates for both, and approved VPC access
 hostname resolution). Do not create an external ingress or change GKE authorized
 networks. An existing private LB or port-forward does not prove private DNS or TLS.
 
-The operator must provision/approve these dependencies: a NetworkPolicy-enforcing
+For the existing GKE lab, prefer the Cloud SQL connector option below rather than
+changing the existing per-instance CA or enabling a public database IP.
+
+```bash
+python -m scripts.prepare_keycloak_cloud_sql plan --project ai-platform-lab-509800
+python -m scripts.prepare_keycloak_cloud_sql apply --project ai-platform-lab-509800 --confirm-db-admin
+```
+
+This explicitly approved apply creates a separate Keycloak database and restricted
+login, namespace credentials and dedicated Workload Identity connector account.
+It reuses the existing private Cloud SQL instance and a temporary migration Job;
+existing platform DB credentials and instance configuration are not rotated or
+changed. The job checks that the new login has no platform public-schema table
+privileges or CREATE privilege. It cleans up the temporary Job/Secret; if interrupted,
+inspect for remnants. Existing credentials are not overwritten. Review database DDL
+logging settings so password-bearing role creation statements are not logged.
+This is shared-instance logical separation, not a separate database failure domain.
+The connector has project-level Cloud SQL client access but only its database login
+credentials. Review shared-instance capacity and access policies before production.
+
+For this option use `config/identity/keycloak-cloud-sql.example.json`; the database
+secret has username/password only. Fill in reviewed digest-pinned Keycloak and
+Cloud SQL Auth Proxy images. The proxy is a native sidecar bound to loopback;
+remote DB transport is encrypted/authenticated by the connector. The DNS and TLS
+requirements for both browser-facing hostnames are unchanged. Do not create a
+private zone for a public domain you do not control or use an untrusted certificate.
+
+For direct database TLS instead, the operator must provision/approve these dependencies: a NetworkPolicy-enforcing
 cluster, dedicated namespace lsk-identity, private ingress class and namespace,
 Keycloak DB DNS with a CA-matching certificate, separate PostgreSQL database named
 keycloak plus restricted DB user, and namespace-scoped Secrets. Use Secret Manager
@@ -60,7 +87,7 @@ Do not reuse the platform's DB-owner credentials. Managed DB and load balancer a
 charges. Network policy limits inbound Keycloak HTTP to the approved ingress namespace;
 limit access to that namespace and manage egress/DB network rules independently.
 
-Copy config/identity/keycloak-private.example.json outside Git and fill actual values.
+Copy the appropriate example (`keycloak-cloud-sql.example.json` or `keycloak-private.example.json`) to `$HOME/.lsk-ai/keycloak-private.json` outside Git and fill actual values.
 Render and review:
 
 ```bash
