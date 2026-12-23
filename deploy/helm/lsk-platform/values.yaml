@@ -68,6 +68,7 @@ finopsReport:
 # Existing approved TLS ingress controller and OIDC provider required; off by default.
 enterpriseAccess:
   enabled: false
+  verifierOnly: false
   ingressClass: ""
   host: ""
   tlsSecret: ""
