@@ -11,14 +11,14 @@ def main():
             r=client.request(method,path,headers={"Authorization":"Bearer "+token},json=data)
             r.raise_for_status()
             return r.json()
-        admin=call("POST","/v1/tenants",os.environ["BOOTSTRAP_TOKEN"],{"name":"Demo Maintenance","daily_budget":1000000})["token"]
+        admin=call("POST","/v1/tenants",os.environ["BOOTSTRAP_TOKEN"],{"name":"Demo Enterprise Risk","daily_budget":1000000})["token"]
         dev=call("POST","/v1/identities",admin,{"role":"developer"})
         viewer=call("POST","/v1/identities",admin,{"role":"viewer"})
-        aid=call("POST","/v1/apps",dev["token"],{"name":"Reliability knowledge"})["id"]
+        aid=call("POST","/v1/apps",dev["token"],{"name":"Risk Intelligence"})["id"]
         root="/v1/apps/"+aid
         call("PUT",root+"/grants/"+viewer["identity_id"],admin)
-        call("POST",root+"/documents",dev["token"],{"title":"Synthetic preventive maintenance policy","text":"The inspection interval for a cooling fan is thirty days. Escalate abnormal vibration to reliability engineering."})
-        agent=call("POST",root+"/agents",dev["token"],{"name":"Reliability Copilot","spec":{"description":"Synthetic maintenance policy assistant","instructions":"Answer concisely using approved maintenance evidence.","model":"local-evidence","workflow":"ticket_proposal","max_tokens":512,"tests":[{"question":"Cooling fan inspection interval","expect_sources":True,"answer_contains":"thirty days"},{"question":"Astronomy telescope galaxy","expect_sources":False}]}})
+        call("POST",root+"/documents",dev["token"],{"title":"Synthetic operational risk policy","text":"An operational risk incident must be reported to the Enterprise Risk team within one business day. Escalate suspected material incidents for human review."})
+        agent=call("POST",root+"/agents",dev["token"],{"name":"Enterprise Risk Copilot","spec":{"description":"Synthetic operational risk policy assistant","instructions":"Answer concisely using approved risk policy evidence.","model":"local-evidence","workflow":"ticket_proposal","max_tokens":512,"tests":[{"question":"Operational risk incident reporting deadline","expect_sources":True,"answer_contains":"one business day"},{"question":"Astronomy telescope galaxy","expect_sources":False}]}})
         path=root+"/agents/"+agent["id"]
         ev=call("POST",path+"/versions/1/evaluate",dev["token"])
         if ev["state"]!="passed": raise RuntimeError("Demo evaluation failed")

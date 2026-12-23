@@ -25,7 +25,7 @@ def confirmed_micros(event, generation):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--department",required=True,choices=DEPARTMENTS)
+    p.add_argument("--department",required=True,choices=(*DEPARTMENTS,"maint"))
     p.add_argument("--month",default=datetime.now(timezone.utc).strftime("%Y-%m"))
     p.add_argument("--credentials",type=Path,default=Path.home()/".lsk-ai/department_credentials")
     p.add_argument("--url",default="http://127.0.0.1:8000")

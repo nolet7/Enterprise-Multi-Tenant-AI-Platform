@@ -19,7 +19,7 @@ class PasswordTests(unittest.TestCase):
             con.execute("INSERT INTO identities(id,tenant,role,token_hash) VALUES(?,?,?,?)",(self.identity,self.tenant,"developer",uuid.uuid4().hex))
     def tearDown(self): self.temp.cleanup()
     def test_login_expiry_reset_revocation(self):
-        name="maint-dev"
+        name="risk-dev"
         self.p.bind(self.tenant,self.identity,name,"lab-test-password")
         result=self.p.login(name,"lab-test-password")
         token=result["access_token"]

@@ -30,10 +30,10 @@ def entry(values, kind, name):
 
 def worker_values(values, outputs, worker_only=False):
     workers=values.setdefault("ingestion",{}).setdefault("workers",{})
-    if worker_only and set(outputs)!=set(DEPARTMENTS):
+    if worker_only and not set(DEPARTMENTS).issubset(outputs):
         raise ValueError("Worker-only requires all eight departments")
     for slug, item in outputs.items():
-        if slug not in DEPARTMENTS or not re.fullmatch("[a-f0-9]{32}", item["tenant_id"]):
+        if slug not in (*DEPARTMENTS, "maint") or not re.fullmatch("[a-f0-9]{32}", item["tenant_id"]):
             raise ValueError("Invalid Terraform worker output")
         old=workers.get(slug,{})
         workers[slug]={**old,"serviceAccount":item["service_account"],"subscription":item["subscription"],

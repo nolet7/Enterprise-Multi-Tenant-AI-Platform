@@ -15,21 +15,21 @@ class CompletionFeatures(unittest.TestCase):
         with self.assertRaises(ValueError): policy_with_trace({"external_allowed":False,"allowed_models":[]})
 
     def test_worker_merge_and_cutover(self):
-        v={"ingestion":{"workers":{"maint":{"maxReplicas":2}}}}
+        v={"ingestion":{"workers":{"risk":{"maxReplicas":2}}}}
         item={"tenant_id":"a"*32,"service_account":"worker@example.com","subscription":"projects/a/subscriptions/b"}
-        with self.assertRaises(ValueError): worker_values(v,{"maint":item},True)
-        worker_values(v,{"maint":item})
-        self.assertEqual(v["ingestion"]["workers"]["maint"]["maxReplicas"],2)
+        with self.assertRaises(ValueError): worker_values(v,{"risk":item},True)
+        worker_values(v,{"risk":item})
+        self.assertEqual(v["ingestion"]["workers"]["risk"]["maxReplicas"],2)
         worker_values(v,{s:item for s in DEPARTMENTS},True)
         self.assertTrue(v["ingestion"]["workerOnly"])
 
     def test_mapping_validation(self):
         with tempfile.TemporaryDirectory() as tmp:
             d=Path(tmp)
-            for slug in ("maint","hr"):
+            for slug in ("risk","hr"):
                 (d/f"{slug}.json").write_text(json.dumps({"slug":slug,"status":"created","tenant_id":"a"*32}))
-            self.assertEqual(tenants(d,["maint"]),{"maint":"a"*32})
-            with self.assertRaises(ValueError): tenants(d,["maint","hr"])
+            self.assertEqual(tenants(d,["risk"]),{"risk":"a"*32})
+            with self.assertRaises(ValueError): tenants(d,["risk","hr"])
 
     def test_cost_generation_match(self):
         event={"generation_id":"gen-abc","model":"gemini"}

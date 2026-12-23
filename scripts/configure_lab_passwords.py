@@ -5,13 +5,20 @@ import json
 import os
 import secrets
 from pathlib import Path
-from urllib.request import Request, build_opener, ProxyHandler
+from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self,*args,**kwargs):
+        return None
+
+DEPARTMENTS = json.loads((Path(__file__).resolve().parents[1]/"config/departments/lab-budgets.json").read_text())["departments"]
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--credentials", type=Path, default=Path.home()/".lsk-ai"/"department_credentials")
+    p.add_argument("--department",action="append",choices=DEPARTMENTS,help="Limit bindings to selected departments; default: completed active departments")
     p.add_argument("--url", default="http://127.0.0.1:8000")
     a=p.parse_args()
     url=urlsplit(a.url)
@@ -20,15 +27,24 @@ def main():
     folder=a.credentials.expanduser().resolve()
     if folder.is_relative_to(Path(__file__).resolve().parent.parent):
         raise SystemExit("Credentials must remain outside the source tree")
-    records=[json.loads(f.read_text()) for f in sorted(folder.glob("*.json")) if f.name!="lab_admin_passwords.json"]
-    records=[r for r in records if r.get("status")=="created"]
+    selected=a.department or DEPARTMENTS
+    if len(set(selected))!=len(selected): p.error("Duplicate department")
+    records=[]
+    for slug in selected:
+        f=folder/(slug+".json")
+        if not f.exists() and not a.department: continue
+        r=json.loads(f.read_text())
+        if r.get("slug")!=slug or r.get("status")!="created":
+            if a.department: p.error("Unfinished or mismatched department record: "+slug)
+            continue
+        records.append(r)
     if not records:
         raise SystemExit("No completed department records")
     bootstrap=os.environ.get("BOOTSTRAP_TOKEN") or getpass.getpass("Bootstrap token: ")
     password=os.environ.get("LAB_USER_PASSWORD") or getpass.getpass("Initial lab developer/viewer password: ")
     if not 8<=len(password)<=128:
         raise SystemExit("Password must be 8–128 characters")
-    opener=build_opener(ProxyHandler({}))
+    opener=build_opener(ProxyHandler({}),NoRedirect())
     with opener.open(a.url.rstrip("/")+"/v1/studio/password-config",timeout=10) as resp:
         if not json.load(resp).get("enabled"):
             raise SystemExit("Lab password login is disabled. Deploy the optional Helm profile first.")

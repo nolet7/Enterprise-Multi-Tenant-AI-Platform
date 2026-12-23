@@ -74,3 +74,8 @@ For the private GCP lab, see [OpenRouter setup and departmental budgets](docs/gc
 ## Complete GCP feature rollout
 
 Follow [the GCP completion runbook](docs/gcp-completion-runbook.md) for the image build, dedicated Pub/Sub workers, LangSmith metadata opt-in, generation-level cost reconciliation, optional BigQuery reporting, enterprise access and release acceptance. Live production evidence remains required.
+
+
+## Non-manufacturing enterprise reference departments
+
+The standard lab includes Human Resources, Finance, Enterprise Risk Management, IT/SRE, Procurement, Legal & Compliance, Customer Service and Business Operations. The flagship **Enterprise Risk Copilot** uses fictional operational risk policies to answer reporting and escalation questions with evidence. It does not make risk-acceptance or regulatory decisions. See [risk workspace cutover](docs/risk-workspace-cutover.md) for a safe additive migration of an existing lab and [risk configuration](config/use-cases/enterprise-risk.json) for the synthetic test fixture.

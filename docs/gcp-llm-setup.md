@@ -13,11 +13,11 @@ This configuration-only workflow assumes Terraform and the existing Helm release
 
    The first command only describes the plan. Apply reads the current Helm overrides, preserves the existing image digest and lab/worker settings, merges the route and rate card, syncs the key and route ConfigMap, performs a Helm upgrade and restarts pods to refresh environment variables. It does not change tenant permissions. The separate Secret/ConfigMap writes are not part of Helm rollback; review/recover them if an upgrade fails. Run with exclusive operator access, not concurrently with other releases. Any changed pods can interrupt a local port-forward.
 4. Reconnect the private port-forward and verify readiness. Existing department credential records from onboarding must be outside the source tree, with restricted filesystem permissions.
-5. Preview budgets and optionally approve the Maintenance tenant's external model policy:
+5. Preview budgets and optionally approve the Enterprise Risk tenant's external model policy:
 
    ```bash
-   python scripts/configure_department_budgets.py --department maint --approve-openrouter
-   BOOTSTRAP_TOKEN="$(gcloud secrets versions access latest --secret=lsk-ai-bootstrap)" python scripts/configure_department_budgets.py --department maint --approve-openrouter --apply
+   python scripts/configure_department_budgets.py --department risk --approve-openrouter
+   BOOTSTRAP_TOKEN="$(gcloud secrets versions access latest --secret=lsk-ai-bootstrap)" python scripts/configure_department_budgets.py --department risk --approve-openrouter --apply
    ```
 
    Ensure the current gcloud project is the intended Terraform project. The explicit approval flag **replaces** the tenant's external model allowlist; do not use it on tenants with existing embedding, tracing or other model permissions unless reviewed. The budget commands set absolute limits and may be safely repeated in the same lab; they do not reset accrued usage. Multiple writes are not atomic; inspect partial failures and retry deliberately. Without the approval flag the script leaves existing policy untouched. With no department selection, it previews budgets for all eight departments, and requires explicit apply to change them.

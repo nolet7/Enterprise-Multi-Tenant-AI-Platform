@@ -31,12 +31,12 @@ class StudioTests(unittest.TestCase):
         self.viewer=self.post("/v1/identities",self.admin,{"role":"viewer"})
         self.dev=self.developer["token"];self.view=self.viewer["token"]
         self.other=self.post("/v1/tenants","boot",{"name":"Other"})["token"]
-        self.aid=self.post("/v1/apps",self.dev,{"name":"Maintenance"})["id"]
+        self.aid=self.post("/v1/apps",self.dev,{"name":"Enterprise Risk Management"})["id"]
         self.base="/v1/apps/"+self.aid
         self.post(self.base+"/documents",self.dev,{"title":"Policy","text":"Travel claims must be filed within thirty days."})
         self.client.put(self.base+"/grants/"+self.viewer["identity_id"],headers=self.h(self.admin))
         self.spec={"description":"Policy assistant","instructions":"Answer concisely.","model":"local-evidence","max_tokens":256,"workflow":"grounded_qa","tests":[{"question":"Travel claims deadline","expect_sources":True,"answer_contains":"thirty days"},{"question":"astronomy telescope galaxy","expect_sources":False}]}
-        agent=self.post(self.base+"/agents",self.dev,{"name":"Maintenance Copilot","spec":self.spec})
+        agent=self.post(self.base+"/agents",self.dev,{"name":"Enterprise Risk Copilot","spec":self.spec})
         self.agent=self.base+"/agents/"+agent["id"]
     def h(self,token):return {"Authorization":"Bearer "+token}
     def post(self,path,token,data,status=None):

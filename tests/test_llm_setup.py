@@ -12,7 +12,7 @@ class LLMSetupTests(unittest.TestCase):
             "image": {"digest": "sha256:" + "a"*64},
             "scale": {"labPasswordLogin": True, "rateCards": {"existing": {"version": "prior"}}},
             "extraEnvFrom": [{"secretRef": {"name": "other"}}],
-            "ingestion": {"workers": {"maint": {"enabled": True}}},
+            "ingestion": {"workers": {"risk": {"enabled": True}}},
         }
 
     def test_merge_preserves_settings_and_is_repeatable(self):
@@ -20,7 +20,7 @@ class LLMSetupTests(unittest.TestCase):
         self.assertTrue(values["scale"]["labPasswordLogin"])
         self.assertIn("existing", values["scale"]["rateCards"])
         self.assertIn("other", routes)
-        self.assertEqual(values["ingestion"]["workers"]["maint"], {"enabled": True})
+        self.assertEqual(values["ingestion"]["workers"]["risk"], {"enabled": True})
         self.assertIn({"secretRef":{"name":"other"}}, values["extraEnvFrom"])
         before = copy.deepcopy((values, routes))
         self.assertEqual(merge(self.profile, values, routes), before)

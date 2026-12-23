@@ -1,6 +1,6 @@
 """Provision the reference departments over a local API/authorized port-forward.
 
-Run once per environment; credentials are saved outside the source tree.
+Run once per environment or explicitly add a missing department; credentials stay outside Git.
 No automatic retries of identity or tenant creation (API is not idempotent).
 """
 import argparse
@@ -10,14 +10,18 @@ import os
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
-from urllib.request import Request, build_opener, ProxyHandler
+from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
 
-LOCAL_HTTP = build_opener(ProxyHandler({}))
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+LOCAL_HTTP = build_opener(ProxyHandler({}), NoRedirect())
 
 DEPARTMENTS = [
     ("hr", "Human Resources", "Employee Policy Assistant"),
     ("finance", "Finance", "Financial Analysis"),
-    ("maint", "Maintenance", "Reliability Copilot"),
+    ("risk", "Enterprise Risk Management", "Risk Intelligence"),
     ("it-sre", "IT and SRE", "Incident Management"),
     ("procure", "Procurement", "Supplier Intelligence"),
     ("legal", "Legal and Compliance", "Compliance Assistant"),
@@ -40,7 +44,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="http://127.0.0.1:8000")
     parser.add_argument("--output", type=Path, default=Path.home()/".lsk-ai"/"department_credentials")
-    parser.add_argument("--apply", action="store_true", help="Create the eight tenants; omit for dry run")
+    parser.add_argument("--department", action="append", choices=[d[0] for d in DEPARTMENTS], help="Explicitly add a missing department without replacing existing records")
+    parser.add_argument("--apply", action="store_true", help="Create selected tenants; omit for dry run")
     args = parser.parse_args()
     parsed = urlsplit(args.url)
     if parsed.scheme != "http" or parsed.hostname not in {"127.0.0.1", "localhost", "::1"} or parsed.username or parsed.password or parsed.path not in {"", "/"} or parsed.query or parsed.fragment:
@@ -50,20 +55,25 @@ def main():
     repo = Path(__file__).resolve().parent.parent
     if out.is_relative_to(repo):
         raise SystemExit("Credentials must be outside the source tree")
-    for slug, name, app in DEPARTMENTS:
+    selected = [d for d in DEPARTMENTS if not args.department or d[0] in args.department]
+    if args.department and len(set(args.department)) != len(args.department):
+        parser.error("Duplicate department")
+    for slug, name, app in selected:
         print(f"{slug}: {name} -> {app}")
     if not args.apply:
         print("Dry run only; no credential or tenant was created.")
         return
     os.umask(0o077)
-    if out.exists():
-        raise SystemExit("Output directory already exists; inspect prior provisioning. Do not rerun blindly.")
+    if out.exists() and not args.department:
+        raise SystemExit("Output directory already exists; specify a missing --department. Do not rerun blindly.")
+    if any((out/(slug+".json")).exists() or (out/(slug+".tmp")).exists() for slug,_,_ in selected):
+        raise SystemExit("A selected department already has an onboarding record; inspect before retry.")
     token = os.environ.get("BOOTSTRAP_TOKEN") or getpass.getpass("Platform bootstrap token: ")
     if not token:
         raise SystemExit("Missing bootstrap credential")
     api(base, "GET", "/readyz")
-    out.mkdir(mode=0o700, parents=True, exist_ok=False)
-    for slug, name, app_name in DEPARTMENTS:
+    out.mkdir(mode=0o700, parents=True, exist_ok=bool(args.department))
+    for slug, name, app_name in selected:
         record = {"slug": slug, "department": name, "status": "creating"}
         path = out/(slug + ".json")
         def save():
@@ -72,7 +82,8 @@ def main():
             with temp.open("w", encoding="utf-8") as stream:
                 json.dump(record, stream, indent=2)
             temp.replace(path)
-        save()
+        with path.open("x", encoding="utf-8") as stream:
+            json.dump(record, stream, indent=2)
         admin = api(base, "POST", "/v1/tenants", token, {"name": name, "daily_budget": 100000})
         record.update(tenant_id=admin["tenant_id"], admin=admin)
         save()
@@ -92,7 +103,7 @@ def main():
         record["status"] = "created"
         save()
         print(f"Created {name}; app and member grants verified.")
-    print(f"Completed {len(DEPARTMENTS)} departments. Credentials: {out}")
+    print(f"Completed {len(selected)} departments. Credentials: {out}")
     print("Treat files as secrets; restrict filesystem permissions (NTFS ACLs on Windows).")
 
 if __name__ == "__main__":

@@ -4,6 +4,8 @@ This is an enterprise reference deployment with repeatable operator automation. 
 
 ## Release sequence (existing deployed environment)
 
+For an existing lab provisioned before the risk-workspace change, first follow [risk workspace cutover](risk-workspace-cutover.md) to add the new reference tenant without destroying data.
+
 Start with the existing Terraform state and correct Git branch, project and kubectl context. Do not destroy or recreate the infrastructure. Keep secrets out of Git; restrict local credential directory ACLs on Windows.
 
 1. Build the current immutable image:
@@ -13,7 +15,7 @@ Start with the existing Terraform state and correct Git branch, project and kube
    export DIGEST="$(cat "$HOME/.lsk-ai/release-digest")"
    ```
 
-2. Prepare all eight existing tenants for dedicated Pub/Sub workers (or use repeated `--department maint` etc. to phase rollout). This writes only tenant IDs to a variables file outside Git, not credentials. Existing file mappings are preserved. If worker Terraform variables were previously supplied through other files, merge them into this file first; review the plan for removals.
+2. Prepare all eight existing tenants for dedicated Pub/Sub workers (or use repeated `--department risk` etc. to phase rollout). This writes only tenant IDs to a variables file outside Git, not credentials. Existing file mappings are preserved. If worker Terraform variables were previously supplied through other files, merge them into this file first; review the plan for removals.
 
    ```bash
    python -m scripts.prepare_gcp_features --write
@@ -38,12 +40,12 @@ Start with the existing Terraform state and correct Git branch, project and kube
 
    Omit `--langsmith` if key is not available. The script does not switch all ingestion into worker-only mode by default; use `--worker-only` after worker readiness and queue recovery are verified for every onboarded tenant. New tenants require worker provisioning before making worker-only mode the standard.
 
-5. Reconnect private forwarding if interrupted, then explicitly approve LangSmith metadata for Maintenance, preserving existing model permissions. This requires the new bootstrap-only GET policy endpoint and prior external processing approval. Concurrent policy edits must be serialized by the operator.
+5. Reconnect private forwarding if interrupted, then explicitly approve LangSmith metadata for Enterprise Risk, preserving existing model permissions. This requires the new bootstrap-only GET policy endpoint and prior external processing approval. Concurrent policy edits must be serialized by the operator.
 
    ```bash
    kubectl -n lsk-platform port-forward svc/lsk-platform 8000:8000
    # In a separate shell:
-   BOOTSTRAP_TOKEN="$(gcloud secrets versions access latest --secret=lsk-ai-bootstrap)" python -m scripts.enable_langsmith --department maint --apply
+   BOOTSTRAP_TOKEN="$(gcloud secrets versions access latest --secret=lsk-ai-bootstrap)" python -m scripts.enable_langsmith --department risk --apply
    python -m scripts.verify_gcp_release --workers
    ```
 
@@ -54,8 +56,8 @@ Start with the existing Terraform state and correct Git branch, project and kube
 New inference events store provider generation ID and a sanitized error class. Old events lacking an ID remain unresolved; no retroactive guessed association. The operator script queries the OpenRouter generation endpoint, checks ID and model, converts confirmed charge to integer microUSD and calls the existing authorized idempotent reconciliation endpoint. This is a read-only preview unless `--apply` is supplied; only the dedicated OpenRouter alias is supported. Failed lookup, ambiguous/missing generation IDs and reserved events are skipped. Use a scheduled approved operator automation if required; do not grant a Kubernetes workload the platform bootstrap credential.
 
 ```bash
-OPENROUTER_API_KEY="$(gcloud secrets versions access latest --secret=lsk-ai-openrouter)" python -m scripts.reconcile_openrouter --department maint
-OPENROUTER_API_KEY="$(gcloud secrets versions access latest --secret=lsk-ai-openrouter)" BOOTSTRAP_TOKEN="$(gcloud secrets versions access latest --secret=lsk-ai-bootstrap)" python -m scripts.reconcile_openrouter --department maint --apply
+OPENROUTER_API_KEY="$(gcloud secrets versions access latest --secret=lsk-ai-openrouter)" python -m scripts.reconcile_openrouter --department risk
+OPENROUTER_API_KEY="$(gcloud secrets versions access latest --secret=lsk-ai-openrouter)" BOOTSTRAP_TOKEN="$(gcloud secrets versions access latest --secret=lsk-ai-bootstrap)" python -m scripts.reconcile_openrouter --department risk --apply
 ```
 
 Generation records are provider usage evidence, not the monthly invoice. Per-call rounding may differ from invoice aggregation; finance reconciles that variance. No old cost hold is released merely because a request failed or no lookup record exists.
