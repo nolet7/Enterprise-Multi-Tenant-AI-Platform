@@ -67,3 +67,23 @@ jobs:
           helm template lsk-platform deploy/helm/lsk-platform -f deploy/gcp/values.yaml -f deploy/gcp/enterprise-access.values.example.yaml --set-string cloudSql.connectionName=demo:us-central1:lsk-ai --set-string image.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa >/tmp/enterprise-access.yaml
           python -c 'import yaml; docs=[d for d in yaml.safe_load_all(open("/tmp/enterprise-access.yaml")) if d]; assert any(d["kind"]=="Ingress" for d in docs); assert any(d["kind"]=="Rules" for d in docs)'
           if helm template lsk-platform deploy/helm/lsk-platform -f deploy/gcp/values.yaml -f deploy/gcp/enterprise-access.values.example.yaml --set scale.labPasswordLogin=true --set-string cloudSql.connectionName=demo:us-central1:lsk-ai --set-string image.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa >/dev/null 2>&1; then echo "Insecure profile unexpectedly accepted"; exit 1; fi
+      - name: Verify staged OIDC does not expose ingress or disable password login
+        run: |
+          helm template lsk-platform deploy/helm/lsk-platform -f deploy/gcp/values.yaml -f deploy/gcp/enterprise-access.values.example.yaml --set enterpriseAccess.enabled=false --set enterpriseAccess.verifierOnly=true --set scale.labPasswordLogin=true --set-string cloudSql.connectionName=demo:us-central1:lsk-ai --set-string image.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa >/tmp/staged-oidc.yaml
+          python -c 'import yaml; ds=[d for d in yaml.safe_load_all(open("/tmp/staged-oidc.yaml")) if d]; assert not any(d["kind"]=="Ingress" for d in ds); oidc=next(d["data"] for d in ds if d["kind"]=="ConfigMap" and d["metadata"]["name"]=="lsk-platform-oidc"); assert set(oidc)=={"OIDC_ISSUER","OIDC_AUDIENCE","OIDC_JWKS_URL"}; scale=next(d["data"] for d in ds if d["kind"]=="ConfigMap" and d["metadata"]["name"]=="lsk-platform-scale"); assert scale["LAB_PASSWORD_LOGIN"]=="1"'
+  private-identity-lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install cryptography
+      - run: python -m scripts.run_private_identity_lab run --apply
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: isolated-identity-evidence
+          path: ~/.lsk-ai/identity-local.json
+          if-no-files-found: warn
