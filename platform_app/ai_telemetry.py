@@ -4,6 +4,7 @@ import queue
 import threading
 import logging
 from datetime import datetime, timezone
+from uuid import uuid4
 
 TRACE_PERMISSION = "langsmith-metadata"
 
@@ -30,13 +31,16 @@ class MetadataTracer:
         if not self.enabled or not policy["external_allowed"] or TRACE_PERMISSION not in policy["allowed_models"]:
             return
         # Fixed schema: no arbitrary strings or sensitive source identifiers.
-        event = dict(name="grounded-query", run_type="chain", project_name=self.project,
+        trace_id = uuid4()
+        event = dict(id=trace_id, name="grounded-query", run_type="chain", project_name=self.project,
                      start_time=started, end_time=datetime.now(timezone.utc),
                      inputs={"source_count": int(sources)},
                      outputs={"success": bool(success), "input_tokens": int(input_tokens),
                               "output_tokens": int(output_tokens)})
         try:
             self.queue.put_nowait(event)
+            # A queued ID is a correlation handle, not proof of external delivery.
+            return str(trace_id)
         except queue.Full:
             logging.getLogger(__name__).warning("metadata_trace_queue_full")
 

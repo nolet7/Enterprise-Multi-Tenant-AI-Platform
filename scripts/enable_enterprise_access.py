@@ -5,6 +5,8 @@ import re
 import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
+from urllib.request import Request
+from scripts.configure_department_budgets import HTTP
 from scripts.complete_gcp_release import state, context_check, stream
 from scripts.activate_gcp_features import command
 
@@ -28,6 +30,32 @@ def validate_access(a):
         raise ValueError("Missing OIDC audience/client")
     return a
 
+def validate_discovery(access, metadata, jwks):
+    oidc=validate_access(access)["oidc"]
+    expected={"issuer":oidc["issuer"],"authorization_endpoint":oidc["authorizationUrl"],
+              "token_endpoint":oidc["tokenUrl"],"jwks_uri":oidc["jwksUrl"]}
+    if any(metadata.get(k)!=v for k,v in expected.items()):
+        raise ValueError("OIDC discovery does not match the approved fixed endpoints")
+    if "code" not in metadata.get("response_types_supported",[]) or "S256" not in metadata.get("code_challenge_methods_supported",[]):
+        raise ValueError("OIDC discovery must advertise authorization code and S256 PKCE")
+    if not isinstance(jwks.get("keys"),list) or not jwks["keys"] or not all(isinstance(k,dict) and k.get("kty") and not any(p in k for p in ("d","p","q","k")) for k in jwks["keys"]):
+        raise ValueError("Expected a nonempty public JWKS")
+    return {"issuer_and_endpoints_match":True,"authorization_code_and_s256_advertised":True,
+            "public_jwks_available":True,"actual_browser_login_verified":False}
+
+def discovery_preflight(access):
+    oidc=validate_access(access)["oidc"]
+    def read(url):
+        # No credentials, no redirects, no certificate verification bypass.
+        with HTTP.open(Request(url,headers={"Accept":"application/json"}),timeout=15) as response:
+            raw=response.read(1024*1024+1)
+        if len(raw)>1024*1024: raise ValueError("OIDC response exceeds size limit")
+        return json.loads(raw)
+    metadata=read(oidc["issuer"].rstrip("/")+"/.well-known/openid-configuration")
+    # Never follow an unapproved endpoint from discovery.
+    if metadata.get("jwks_uri")!=oidc["jwksUrl"]: raise ValueError("Discovered JWKS endpoint differs from approved URL")
+    return validate_discovery(access,metadata,read(oidc["jwksUrl"]))
+
 def merge_access(values,access):
     validate_access(access)
     if not values.get("postgres",{}).get("enabled") or not values.get("cloudSql",{}).get("enabled"):
@@ -41,10 +69,13 @@ def main():
     p.add_argument("--project",required=True)
     p.add_argument("--config",required=True,type=Path)
     p.add_argument("--apply",action="store_true")
+    p.add_argument("--preflight",action="store_true",help="Check real IdP discovery and public JWKS; no login or deployment changes")
     p.add_argument("--confirm-private-sso",action="store_true",
                    help="Confirm controller is private, TLS/DNS are approved, real OIDC bindings tested and rollback access exists")
     a=p.parse_args()
     access=validate_access(json.loads(a.config.expanduser().read_text()))
+    if a.preflight:
+        print(json.dumps(discovery_preflight(access),indent=2))
     if not a.apply:
         print("Valid configuration shape; no network change. Review OIDC bindings, private controller, TLS and rollback.")
         return

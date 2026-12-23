@@ -87,3 +87,8 @@ For the consolidated, review-gated deployment of all remaining milestones, follo
 ### Final lab acceptance and billing validation
 
 After departmental releases, follow [Final enterprise lab acceptance](docs/final-enterprise-acceptance.md) for consolidated live inventory, runtime verification, finance-approved configuration, correlated billing job evidence, and separately reviewed SSO, capacity, DR and rollback gates.
+
+
+### Independent operations milestones
+
+Follow [Independent operations milestones](docs/operations-acceptance.md) to collect live Prometheus and backup evidence, inspect departmental quota headroom, validate billing discovery, match release image pins, verify an exact metadata-only LangSmith trace, and preflight private OIDC discovery without an unreviewed cutover.

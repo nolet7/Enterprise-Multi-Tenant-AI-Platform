@@ -635,9 +635,12 @@ def create_app(path=None, bootstrap=None, provider=None, verifier=None, requests
             if completion:
                 con.execute("INSERT INTO provider_usage VALUES(?,?,?,?,?,1) ON CONFLICT(tenant,day,model) DO UPDATE SET input_tokens=provider_usage.input_tokens+excluded.input_tokens,output_tokens=provider_usage.output_tokens+excluded.output_tokens,calls=provider_usage.calls+1",(p["tenant"],today,completion.model,completion.input_tokens,completion.output_tokens))
         model_latency.labels("success").observe(time.monotonic()-inference_clock)
-        metadata_tracer.emit(current_policy,inference_started,len(evidence),
+        trace_id=metadata_tracer.emit(current_policy,inference_started,len(evidence),
             completion.input_tokens if completion else 0,completion.output_tokens if completion else 0,True)
-        return {"answer":answer,"sources":evidence,"reserved_units":units,"provider":completion.model if completion else provider.model}
+        result={"answer":answer,"sources":evidence,"reserved_units":units,"provider":completion.model if completion else provider.model}
+        if trace_id:
+            result["metadata_trace"]={"id":trace_id,"started_at":inference_started.isoformat(),"state":"queued"}
+        return result
 
 
     @app.put("/v1/tenants/{tenant}/finops/budget")
