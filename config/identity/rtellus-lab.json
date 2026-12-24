@@ -1,0 +1,7 @@
+{
+  "project": "ai-platform-lab-509800",
+  "domain": "lab.rtellus-maint.com",
+  "zone": "lsk-enterprise-private",
+  "keycloak_tag": "quay.io/keycloak/keycloak:26.8.4",
+  "certificate_tool": "certbot/certbot:latest"
+}
