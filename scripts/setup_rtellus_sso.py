@@ -15,9 +15,13 @@ import secrets
 import ssl
 import subprocess
 import sys
+import shutil
+import tempfile
+import time
+from uuid import uuid4
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
-from urllib.request import build_opener, HTTPCookieProcessor, HTTPSHandler, ProxyHandler
+from urllib.request import build_opener, HTTPCookieProcessor, HTTPSHandler, ProxyHandler, Request
 
 from scripts.activate_gcp_features import command
 from scripts.complete_gcp_release import state, context_check, module, stream
@@ -70,6 +74,83 @@ def existing_certificates():
         cert_pair(cert_paths()[label],host)
 
 
+DNS_RESOLVERS=('https://dns.google/resolve','https://cloudflare-dns.com/dns-query')
+
+
+def txt_matches(payload,name,value):
+    return payload.get('Status')==0 and any(
+        r.get('type')==16 and str(r.get('name','')).rstrip('.').lower()==name.lower()
+        and r.get('data')==json.dumps(value)
+        for r in payload.get('Answer',[]) or [])
+
+
+def public_dns_ready(name,value):
+    for resolver in DNS_RESOLVERS:
+        try:
+            url=resolver+'?'+urlencode({'name':name,'type':'TXT'})
+            with build_opener(ProxyHandler({}),HTTPSHandler(context=ssl.create_default_context())).open(
+                Request(url,headers={'Accept':'application/dns-json'}),timeout=10
+            ) as response:
+                data=json.loads(response.read(65536))
+            if not txt_matches(data,name,value):return False
+        except (OSError,ValueError,TypeError):return False
+    return True
+
+
+def acquire_certificate(image,email,host):
+    """Wait for two public DNS resolvers; never send a premature Enter."""
+    docker=shutil.which('docker')
+    if not docker:raise ValueError('Docker is required')
+    name='lsk-acme-'+uuid4().hex[:12]
+    with tempfile.TemporaryDirectory(prefix='lsk-dns-gate-') as tmp:
+        path=Path(tmp)
+        shutil.copyfile(ROOT/'scripts/acme_dns_gate.py',path/'hook.py')
+        cmd=[docker,'run','--rm','--name',name,'--mount','type=volume,source='+VOL+',target=/etc/letsencrypt',
+             '--mount','type=bind,source='+str(path)+',target=/lsk-dns-gate',image,
+             'certonly','--manual','--preferred-challenges','dns','--non-interactive','--agree-tos','--no-eff-email',
+             '--email',email,'--cert-name',host,'-d',host,'--keep-until-expiring',
+             '--manual-auth-hook','python /lsk-dns-gate/hook.py']
+        proc=subprocess.Popen(cmd,cwd=ROOT)
+        try:
+            deadline=time.monotonic()+120
+            challenge=path/'challenge.json'
+            while not challenge.exists():
+                if proc.poll() is not None:
+                    if proc.returncode:raise SystemExit('Certbot exited before DNS verification; inspect the displayed error.')
+                    return  # Existing valid certificate required no new challenge.
+                if time.monotonic()>=deadline:raise SystemExit('Timed out waiting for Certbot challenge; stopped before validation.')
+                time.sleep(1)
+            row=json.loads(challenge.read_text(encoding='utf-8'))
+            if row.get('host')!=host or not re.fullmatch('[A-Za-z0-9_-]{43}',row.get('value','')):
+                raise ValueError('Invalid ACME challenge file')
+            value=row['value'];fqdn='_acme-challenge.'+host
+            print('\nADD OR UPDATE THIS TXT RECORD IN GODADDY:',flush=True)
+            print('Name:',fqdn.removesuffix('.rtellus-maint.com'),'\nValue:',value,flush=True)
+            print('Waiting automatically for Google and Cloudflare public DNS. Do not press Enter.',flush=True)
+            deadline=time.monotonic()+1200
+            while True:
+                if proc.poll() is not None:raise SystemExit('Certbot exited unexpectedly before verification.')
+                if public_dns_ready(fqdn,value):
+                    print('Exact TXT visible in both public resolvers; submitting ACME validation.',flush=True)
+                    (path/'verified.tmp').write_text(json.dumps(row),encoding='utf-8')
+                    (path/'verified.tmp').replace(path/'verified.json')
+                    break
+                if time.monotonic()>=deadline:raise SystemExit('TXT not visible after 20 minutes. Check authoritative DNS; no validation submitted.')
+                print('TXT not yet visible; checking again in 20 seconds.',flush=True)
+                time.sleep(20)
+            try:rc=proc.wait(timeout=300)
+            except subprocess.TimeoutExpired:raise SystemExit('Certbot timed out after DNS verification.') from None
+            if rc:raise SystemExit('Certificate authority did not issue the certificate; inspect the displayed error.')
+        finally:
+            if proc.poll() is None:
+                subprocess.run([docker,'rm','-f',name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=False)
+                # If daemon cleanup is unsuccessful the hook has no acknowledgement
+                # on a pre-validation timeout and remains blocked, not submitted.
+                if proc.poll() is None:proc.terminate()
+                try:proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:proc.kill();proc.wait()
+
+
 def certificates(email,tool):
     if not email or '@' not in email or any(c.isspace() for c in email): raise ValueError('Provide ACME contact email')
     # Never overwrite a deployed certificate using this initial-issue workflow.
@@ -86,9 +167,7 @@ def certificates(email,tool):
             cert_pair(paths,host);print('Existing valid certificate:',host);continue
         if any(Path(p).exists() for p in paths.values()): raise ValueError('Partial export: inspect private TLS directory before retry')
         print('GoDaddy TXT name: _acme-challenge.'+host.removesuffix('.rtellus-maint.com'),flush=True)
-        stream('docker','run','--rm','-it','--mount','type=volume,source='+VOL+',target=/etc/letsencrypt',image,
-               'certonly','--manual','--preferred-challenges','dns','--agree-tos','--email',email,
-               '--cert-name',host,'-d',host,'--keep-until-expiring')
+        acquire_certificate(image,email,host)
         for k,filename in (('certificate','fullchain.pem'),('key','privkey.pem')):
             # Capture the PEM privately; never echo it to the terminal.
             data=command('docker','run','--rm','--mount','type=volume,source='+VOL+',target=/etc/letsencrypt,readonly',
