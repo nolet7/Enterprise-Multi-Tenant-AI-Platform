@@ -15,7 +15,7 @@ PREFIX="signed-release-*"
 MAPPING={"google.subject":"assertion.sub","attribute.repository_id":"assertion.repository_id"}
 
 
-def condition(repo_id,owner_id):
+def legacy_condition(repo_id,owner_id):
     if not str(repo_id).isdigit() or not str(owner_id).isdigit():raise ValueError("Numeric GitHub IDs required")
     return (f"assertion.repository_id == '{repo_id}' && assertion.repository_owner_id == '{owner_id}' && "
             f"assertion.sub == 'repo:{REPO}:environment:{ENV}' && assertion.event_name == 'push' && "
@@ -28,10 +28,30 @@ def validate_provider(p,expected):
         raise ValueError("Existing provider differs from restricted lab policy; inspect manually")
 
 
+
+def condition(repo_id,owner_id):
+    # GitHub now has immutable subject formats. Match dedicated signed claims
+    # instead of the legacy serialized subject; keep all identity restrictions.
+    return legacy_condition(repo_id,owner_id).replace(
+        f"assertion.sub == 'repo:{REPO}:environment:{ENV}'",
+        f"assertion.repository == '{REPO}' && assertion.environment == '{ENV}'",
+    )
+
+
+def repair_condition(provider,repo_id,owner_id):
+    """Return the replacement only for the exact previous trusted policy."""
+    expected=condition(repo_id,owner_id)
+    if provider.get("attributeCondition")==expected:
+        validate_provider(provider,expected)
+        return None
+    validate_provider(provider,legacy_condition(repo_id,owner_id))
+    return expected
+
+
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument("phase",choices=("plan","apply"));p.add_argument("--project",required=True);p.add_argument("--confirm-lab-publisher",action="store_true");a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument("phase",choices=("plan","apply","repair"));p.add_argument("--project",required=True);p.add_argument("--confirm-lab-publisher",action="store_true");a=p.parse_args()
     if a.project!=PROJECT: p.error("This lab publisher is restricted to the configured project")
-    if a.phase=="apply" and not a.confirm_lab_publisher:p.error("Confirm creation of a registry-only publishing identity; does not authorize deployment")
+    if a.phase in ("apply","repair") and not a.confirm_lab_publisher:p.error("Confirm creation of a registry-only publishing identity; does not authorize deployment")
     def gc(*args):return command("gcloud",*args,"--project",a.project)
     def gh(path,*args,body=None):return command("gh","api",path,*args,body=body)
     root="repos/"+REPO
@@ -57,6 +77,21 @@ def main():
     print("GitHub environment:",ENV,"exists:",bool(existing));print("Repository:",REPO,"IDs:",rid,oid)
     print("Publisher:",email);print("Provider:",provider_path);print("Scope: Artifact Registry lsk-ai writer only; no cluster or project writer role")
     if a.phase=="plan":return
+    if a.phase=="repair":
+        if not existing or len(rules["branch_policies"])!=1:
+            raise ValueError("Existing exact release tag policy required")
+        provider_args=("--location=global","--workload-identity-pool="+POOL)
+        providers=json.loads(gc("iam","workload-identity-pools","providers","list",*provider_args,"--format=json"))
+        if len(providers)!=1 or providers[0].get("name")!=provider_path:
+            raise ValueError("Expected exactly the existing dedicated provider")
+        def describe():
+            return json.loads(gc("iam","workload-identity-pools","providers","describe",PROVIDER,*provider_args,"--format=json"))
+        replacement=repair_condition(describe(),rid,oid)
+        if replacement:
+            gc("iam","workload-identity-pools","providers","update-oidc",PROVIDER,*provider_args,"--attribute-condition="+replacement)
+        validate_provider(describe(),cond)
+        print("Restricted publisher condition verified. No new IAM grants, tag or deployment.")
+        return
     if not existing:gh(env_path,"--method","PUT","--input","-",body=json.dumps({"deployment_branch_policy":{"protected_branches":False,"custom_branch_policies":True}}))
     if not rules["branch_policies"]:gh(env_path+"/deployment-branch-policies","--method","POST","--input","-",body=json.dumps({"name":PREFIX,"type":"tag"}))
     # Verify policy before issuing credentials, preserve existing reviewers.
