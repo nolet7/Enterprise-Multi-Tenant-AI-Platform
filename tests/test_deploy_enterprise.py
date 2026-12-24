@@ -13,6 +13,35 @@ class DeploymentAutomationTests(unittest.TestCase):
         self.sha="a"*40
         self.pipeline=d.Pipeline(d.PROJECT,self.sha,self.folder)
 
+    def test_windows_user_site_preserved_without_provider_credentials(self):
+        env = d.governance_environment({
+            "APPDATA": r"C:\Users\operator\AppData\Roaming",
+            "LOCALAPPDATA": r"C:\Users\operator\AppData\Local",
+            "USERPROFILE": r"C:\Users\operator",
+            "PYTHONUSERBASE": r"C:\python-user",
+            "PATH": "python-path",
+            "DATABASE_URL": "production",
+            "OPENROUTER_API_KEY": "private",
+            "GOOGLE_APPLICATION_CREDENTIALS": "private",
+            "PYTHONPATH": "external-code",
+        })
+        self.assertEqual(set(env), {"APPDATA","LOCALAPPDATA","USERPROFILE","PYTHONUSERBASE","PATH"})
+
+    @patch.object(d, "state")
+    @patch.object(d, "review_checklist")
+    @patch.object(d, "local_governance")
+    def test_governance_only_avoids_cloud_checks(self, governance, checklist, state):
+        governance.return_value = None
+        with patch.object(d,"PRIVATE",self.folder), patch("sys.argv",["deploy_enterprise","governance","--release-sha",self.sha]):
+            # The default Pipeline folder is bound at import; use a fresh local pipeline
+            # for the initial status read as well.
+            with patch.object(d,"Pipeline",side_effect=lambda project,sha,folder=None: self.pipeline):
+                d.main()
+        state.assert_not_called()
+        governance.assert_called_once_with(d.PROJECT, self.sha)
+        checklist.assert_called_once_with(d.PROJECT, self.sha)
+        self.assertEqual(self.pipeline.rows["governance_regressions"]["status"],"observed")
+
     def test_resume_billable_operation_exact_config_only(self):
         run=Mock(return_value={})
         self.assertTrue(self.pipeline.step("capacity",run,once={"duration":1800}))
