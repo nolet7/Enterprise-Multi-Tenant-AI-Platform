@@ -1,0 +1,24 @@
+{
+  "capacity": {
+    "project": "replace-approved-sandbox",
+    "region": "us-central1",
+    "cluster": "lsk-drill-capacity",
+    "namespace": "lsk-drill-capacity",
+    "bootstrap_secret": "replace-sandbox-bootstrap-secret",
+    "duration": 1800,
+    "min_rps": 10,
+    "max_p95_ms": 500,
+    "max_p99_ms": 1000,
+    "concurrency": 8
+  },
+  "dr": {
+    "project": "replace-approved-sandbox",
+    "source": "lsk-drill-source",
+    "target": "lsk-drill-target",
+    "pitr_target": "lsk-drill-pitr",
+    "point_in_time": "REPLACE_WITH_APPROVED_UTC_RECOVERY_POINT"
+  },
+  "billing": {
+    "invoice_totals": "REPLACE_WITH_PRIVATE_INVOICE_TOTALS_PATH"
+  }
+}
