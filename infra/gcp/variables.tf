@@ -64,3 +64,11 @@ variable "node_boot_disk_type" {
     error_message = "Use pd-standard, pd-balanced, or pd-ssd."
   }
 }
+
+
+# Opt-in only for the isolated resilience root. Existing live configuration keeps
+# its default labels and deletion protection.
+variable "resilience_sandbox" {
+  type    = bool
+  default = false
+}
