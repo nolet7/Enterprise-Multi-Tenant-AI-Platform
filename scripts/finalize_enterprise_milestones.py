@@ -78,6 +78,42 @@ def status(folder, project, release_sha):
     pitr=read(folder,"managed-pitr-controlplane.json")
     if pitr.get("project")!=project and pitr.get("pitr_controlplane_pass") is True:
         gates["managed_cloud_sql_dr"]["pitr_technical_evidence"]="managed-pitr-controlplane.json (clone only; recovered data and RPO unverified)"
+    # Stronger exact-release evidence from the dedicated sandbox workflow.
+    def technical(gate, artifact, text):
+        gates[gate]["technical_evidence"]=str(artifact.relative_to(folder))+" ("+text+")"
+        if gates[gate]["status"]=="pending":
+            gates[gate]["status"]="technical_observed"
+    secure=read(folder/"security"/release_sha,"security-summary.json")
+    if secure.get("project")==project and secure.get("release_sha")==release_sha and secure.get("image_digest")==signed.get("registry_digest") and secure.get("all_scans_passed") is True:
+        technical("security_review",folder/"security"/release_sha/"security-summary.json","scanner evidence only")
+    disable=cloud("sso-disablement.json")
+    if disable.get("release_sha")==release_sha and all(disable.get(k) is True for k in ("fresh_login_before_disable","fresh_login_denied","cleanup_pass")):
+        gates["live_sso"]["disablement_technical_evidence"]="sso-disablement.json (fresh login only; existing token behavior not certified)"
+    for path in sorted((folder/"resilience-sandbox").glob("lsk-drill-*")):
+        if not path.is_dir():continue
+        def bound(name):
+            data=read(path,name)
+            return data if data.get("project")==path.name and data.get("release_sha")==release_sha else {}
+        deployment=bound("deployment.json")
+        if not deployment or not signed.get("registry_digest") or deployment.get("digest")!=signed.get("registry_digest"):continue
+        capacity=bound("capacity.json")
+        if capacity.get("digest")==deployment["digest"] and capacity.get("load_pass") is True and capacity.get("report",{}).get("seconds",0)>=1799:
+            technical("gke_sustained_capacity",path/"capacity.json","exact signed synthetic capacity run; telemetry/noisy-tenant review required")
+            telemetry=bound("capacity-telemetry.json")
+            if telemetry.get("digest")==deployment["digest"] and telemetry.get("samples_available") is True:
+                gates["gke_sustained_capacity"]["telemetry_evidence"]=str((path/"capacity-telemetry.json").relative_to(folder))
+        noisy=bound("noisy-capacity.json")
+        if noisy.get("digest")==deployment["digest"] and noisy.get("load_pass") is True and noisy.get("report",{}).get("noisy_responses",{}).get("429",0)>0:
+            gates["gke_sustained_capacity"]["noisy_tenant_evidence"]=str((path/"noisy-capacity.json").relative_to(folder))
+        recovery=bound("recovery-data.json")
+        if recovery.get("digest")==deployment["digest"] and recovery.get("restore_data_pass") is True and recovery.get("pitr_data_pass") is True:
+            technical("managed_cloud_sql_dr",path/"recovery-data.json","synthetic marker recovery; application RTO/RPO not certified")
+        governance=bound("governance.json")
+        if governance.get("digest")==deployment["digest"] and all(governance.get(k) is True for k in ("agent_rollback_pass","stale_knowledge_denial","cross_tenant_denial")):
+            technical("rollback_and_governance",path/"governance.json","synthetic agent rollback and stale knowledge rejection")
+            image=bound("image-rollback.json")
+            if image.get("baseline_digest")==deployment["digest"] and image.get("alternate_ready") is True and image.get("baseline_restored") is True:
+                gates["rollback_and_governance"]["image_rollback_evidence"]=str((path/"image-rollback.json").relative_to(folder))
     return {"observed_at":datetime.now(timezone.utc).isoformat(),"project":project,
             "release_sha":release_sha,"gates":gates,"production_certified":False,
             "scope":"Local evidence index; files are untrusted operator observations, not signed proof or fresh checks."}
@@ -112,3 +148,4 @@ def main():
 
 if __name__=="__main__":
     main()
+
