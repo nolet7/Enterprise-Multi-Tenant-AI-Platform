@@ -6,7 +6,14 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 for bin in terraform gcloud kubectl helm python; do command -v "$bin" >/dev/null || { echo "Missing $bin" >&2; exit 1; }; done
 digest="${1:-}"
 [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo 'Usage: scripts/deploy_gcp.sh sha256:<64 hex>' >&2; exit 2; }
-tf() { terraform -chdir=infra/gcp output -raw "$1"; }
+tf_dir=infra/gcp
+if [[ "${2:-}" == "--sandbox" ]]; then
+  tf_dir=infra/sandboxes/resilience
+  [[ -z "${PLATFORM_VALUES_FILE:-}" ]] || { echo "Sandbox refuses external Helm overrides" >&2; exit 1; }
+elif [[ -n "${2:-}" ]]; then
+  echo "Unknown deploy option" >&2; exit 2
+fi
+tf() { terraform -chdir="$tf_dir" output -raw "$1"; }
 project=$(tf project_id)
 region=$(tf region)
 cluster=$(tf cluster_name)
@@ -16,6 +23,10 @@ connection=$(tf sql_connection_name)
 ingestion_topic=$(tf ingestion_topic)
 runtime_sa=$(tf runtime_service_account)
 migration_sa=$(tf migration_service_account)
+if [[ "$tf_dir" == "infra/sandboxes/resilience" ]]; then
+  [[ "$project" == lsk-drill-* && "$cluster" == lsk-drill-capacity && "$ns" == lsk-drill-capacity ]] || { echo "Unsafe sandbox state" >&2; exit 1; }
+  [[ "$(gcloud projects describe "$project" --format='value(labels.lsk-purpose)')" == "disposable-resilience" ]] || { echo "Sandbox project label missing" >&2; exit 1; }
+fi
 chart=deploy/helm/lsk-platform
 args=(-f deploy/gcp/values.yaml)
 if [[ -n "${PLATFORM_VALUES_FILE:-}" ]]; then args+=(-f "$PLATFORM_VALUES_FILE"); fi
@@ -28,6 +39,9 @@ context="gke_${project}_${region}_${cluster}"
 [[ "$(kubectl config current-context)" == "$context" ]] || { echo 'Unexpected kubectl context' >&2; exit 1; }
 k() { kubectl --context "$context" -n "$ns" "$@"; }
 kubectl --context "$context" create namespace "$ns" --dry-run=client -o yaml | kubectl --context "$context" apply -f -
+if [[ "$tf_dir" == "infra/sandboxes/resilience" ]]; then
+  kubectl --context "$context" label namespace "$ns" lsk-purpose=disposable-capacity --overwrite
+fi
 for kind in runtime migration; do
   sa="$runtime_sa"
   [[ "$kind" == runtime ]] || sa="$migration_sa"
@@ -39,7 +53,7 @@ cleanup() { rm -rf "$tmp"; }
 trap cleanup EXIT
 # Read passwords out of Secret Manager into chmod-protected files; never print them or pass them in CLI args.
 for key in db-owner db-app bootstrap; do
-  id=$(terraform -chdir=infra/gcp output -json secret_ids | python -c 'import json,sys;print(json.load(sys.stdin)[sys.argv[1]])' "$key")
+  id=$(terraform -chdir="$tf_dir" output -json secret_ids | python -c 'import json,sys;print(json.load(sys.stdin)[sys.argv[1]])' "$key")
   gcloud secrets versions access latest --project "$project" --secret "$id" --out-file "$tmp/$key"
 done
 python - "$tmp" <<'PYCODE'
@@ -72,3 +86,4 @@ helm upgrade --install lsk-platform "$chart" --kube-context "$context" --namespa
 k rollout status deployment/lsk-platform --timeout=5m
 k get pods,svc,hpa,pdb
 echo "Access privately: kubectl --context $context -n $ns port-forward svc/lsk-platform 8000:8000"
+
