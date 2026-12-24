@@ -26,6 +26,7 @@ class RtellusSSOTests(unittest.TestCase):
         token='A'*43
         row={'type':16,'name':name+'.','data':'"'+token+'"'}
         self.assertTrue(s.txt_matches({'Status':0,'Answer':[row]},name,token))
+        self.assertTrue(s.txt_matches({'Status':0,'Answer':[{**row,'data':token}]},name,token))
         self.assertFalse(s.txt_matches({'Status':3},name,token))
         self.assertFalse(s.txt_matches({'Status':0,'Answer':[row]},name,'B'*43))
         self.assertFalse(s.txt_matches({'Status':0,'Answer':[{**row,'name':'elsewhere.example.'}]},name,token))
@@ -63,6 +64,11 @@ class RtellusSSOTests(unittest.TestCase):
             with patch('sys.argv',['cmd',phase,'--project',s.PROJECT,'--release-sha','a'*40]):
                 with self.assertRaises(SystemExit):s.main()
         state.assert_not_called()
+
+    @patch.object(s,'cert_paths',return_value={'identity':{'certificate':'/unlikely-missing-lsk-test.pem'}})
+    def test_missing_exports_fail_cleanly(self,paths):
+        with self.assertRaisesRegex(SystemExit,'Certificate export incomplete'):
+            s.existing_certificates()
 
     @patch.object(s,'state')
     def test_plan_no_live_calls(self,state):
