@@ -18,7 +18,7 @@ Existing tools: gcloud, Terraform, Helm, kubectl, gh, crane, Docker, Python and
 Playwright. Install Trivy from the approved upstream release if not present
 (https://github.com/aquasecurity/trivy/releases); Bandit, pip-audit
 and PyYAML are in the operator requirements file. Install Checkov separately with
-\`pipx install checkov\` to avoid changing the platform dependencies. This file is not used by the
+`pipx install checkov` to avoid changing the platform dependencies. This file is not used by the
 runtime image. For private SSO, retain the trusted Windows hosts mapping and
 the localhost-only ingress port-forward described in docs/rtellus-private-sso.md.
 
