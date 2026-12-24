@@ -21,6 +21,35 @@ class RtellusSSOTests(unittest.TestCase):
         cmd.return_value='missing digest'
         with self.assertRaises(ValueError):s.pinned_image('quay.io/keycloak/keycloak:26.8.4')
 
+    def test_propagation_requires_exact_owner_and_token(self):
+        name='_acme-challenge.id.lab.rtellus-maint.com'
+        token='A'*43
+        row={'type':16,'name':name+'.','data':'"'+token+'"'}
+        self.assertTrue(s.txt_matches({'Status':0,'Answer':[row]},name,token))
+        self.assertFalse(s.txt_matches({'Status':3},name,token))
+        self.assertFalse(s.txt_matches({'Status':0,'Answer':[row]},name,'B'*43))
+        self.assertFalse(s.txt_matches({'Status':0,'Answer':[{**row,'name':'elsewhere.example.'}]},name,token))
+
+    def test_hook_challenge_scope(self):
+        from scripts.acme_dns_gate import challenge
+        token='A'*43
+        self.assertEqual(challenge({'CERTBOT_IDENTIFIER':s.ID,'CERTBOT_VALIDATION':token}),
+                         {'host':s.ID,'value':token})
+        with self.assertRaises(ValueError):challenge({'CERTBOT_DOMAIN':'other.example','CERTBOT_VALIDATION':token})
+        with self.assertRaises(ValueError):challenge({'CERTBOT_DOMAIN':s.ID,'CERTBOT_VALIDATION':'bad'})
+
+    @patch.object(s,'build_opener')
+    def test_both_public_resolvers_must_match(self,opener):
+        name='_acme-challenge.'+s.ID;token='A'*43
+        import json
+        client=opener.return_value
+        response=client.open.return_value.__enter__.return_value
+        valid=json.dumps({'Status':0,'Answer':[{'type':16,'name':name+'.','data':'"'+token+'"'}]}).encode()
+        response.read.side_effect=[valid,b'{"Status":3}']
+        self.assertFalse(s.public_dns_ready(name,token))
+        response.read.side_effect=[valid,valid]
+        self.assertTrue(s.public_dns_ready(name,token))
+
     @patch.object(s,'call')
     @patch.object(s,'https_session')
     def test_login_rejects_foreign_form(self,http,call):
