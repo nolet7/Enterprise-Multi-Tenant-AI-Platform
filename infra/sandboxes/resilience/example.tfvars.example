@@ -1,0 +1,4 @@
+# Replace both values; never point this root at the live project.
+project_id = "lsk-drill-replace-me"
+admin_cidr = "192.0.2.10/32" # Documentation address; replace with approved operator CIDR.
+max_nodes  = 4
