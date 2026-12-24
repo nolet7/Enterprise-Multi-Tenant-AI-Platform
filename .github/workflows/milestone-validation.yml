@@ -1,0 +1,35 @@
+name: Enterprise milestone automation validation
+on:
+  push:
+    branches: ['feature/gcp-deployment']
+  pull_request:
+    paths:
+      - 'scripts/**'
+      - 'infra/sandboxes/**'
+      - 'infra/gcp/**'
+      - 'config/deployment/**'
+      - 'tests/**'
+      - '.github/workflows/milestone-validation.yml'
+permissions:
+  contents: read
+jobs:
+  safety:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m compileall -q scripts tests
+      - run: python -m unittest discover -s tests -p 'test_complete_milestones.py'
+      - run: python -m unittest discover -s tests -p 'test_resilience_sandbox.py'
+      - run: python -m scripts.complete_milestones plan
+      - run: bash -n scripts/deploy_gcp.sh
+  terraform:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform -chdir=infra/sandboxes/resilience init -backend=false
+      - run: terraform -chdir=infra/sandboxes/resilience validate
