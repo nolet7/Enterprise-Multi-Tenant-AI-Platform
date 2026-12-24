@@ -103,6 +103,7 @@ resource "google_container_cluster" "main" {
   deletion_protection      = var.deletion_protection
   networking_mode          = "VPC_NATIVE"
   datapath_provider        = "ADVANCED_DATAPATH"
+  resource_labels = var.resilience_sandbox ? { lsk-purpose = "disposable-capacity" } : null
   release_channel {
     channel = "REGULAR"
   }
@@ -137,6 +138,10 @@ resource "google_container_cluster" "main" {
   # Manage ongoing node configuration through google_container_node_pool.cpu.
   lifecycle {
     ignore_changes = [node_config]
+    precondition {
+      condition = !var.resilience_sandbox || (startswith(var.project_id, "lsk-drill-") && startswith(var.name, "lsk-drill-") && startswith(var.namespace, "lsk-drill-"))
+      error_message = "Resilience mode is restricted to dedicated lsk-drill-* projects, clusters and namespaces."
+    }
   }
   # GKE creates a temporary default pool before removing it.
   node_config {
@@ -185,6 +190,7 @@ resource "google_sql_database_instance" "main" {
   settings {
     tier                        = var.db_tier
     edition                     = "ENTERPRISE"
+    user_labels                 = var.resilience_sandbox ? { lsk-purpose = "disposable-dr-source" } : null
     availability_type           = var.db_ha ? "REGIONAL" : "ZONAL"
     disk_autoresize             = true
     disk_size                   = 20
@@ -198,6 +204,12 @@ resource "google_sql_database_instance" "main" {
       enabled                        = true
       point_in_time_recovery_enabled = true
       transaction_log_retention_days = 7
+    }
+  }
+  lifecycle {
+    precondition {
+      condition = !var.resilience_sandbox || (startswith(var.project_id, "lsk-drill-") && startswith(var.name, "lsk-drill-") && startswith(var.namespace, "lsk-drill-"))
+      error_message = "Resilience mode is restricted to dedicated lsk-drill-* projects, clusters and namespaces."
     }
   }
   depends_on = [google_service_networking_connection.sql]
@@ -236,3 +248,4 @@ resource "google_secret_manager_secret" "platform" {
   }
   depends_on = [google_project_service.apis]
 }
+
