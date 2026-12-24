@@ -121,3 +121,11 @@ remain human/external dependencies. Never set production_certified to true.
 The existing CI discovery job runs the new orchestration tests automatically.
 Use `python -m unittest discover -s tests -p test_deploy_enterprise.py -v`
 for the targeted suite.
+
+### Retry governance independently (Windows or Linux)
+
+```bash
+python -m scripts.deploy_enterprise governance --release-sha "$RELEASE_SHA"
+```
+
+This phase retries only local regression tests and updates the existing journal and review checklist. It does not contact GKE, Artifact Registry, BigQuery or paid models. The subprocess retains Windows APPDATA/LOCALAPPDATA and Python user-base settings so dependencies installed into the active Python user's site are visible, while excluding database URLs, provider secrets and PYTHONPATH. A project virtual environment remains recommended.
