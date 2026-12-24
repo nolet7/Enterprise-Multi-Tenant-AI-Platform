@@ -1,0 +1,11 @@
+{
+  "project": "ai-platform-lab-509800",
+  "month": "YYYY-MM",
+  "currency": "USD",
+  "totals": {
+    "gcp": {
+      "usd": "REPLACE_WITH_FINANCE_APPROVED_NET_AMOUNT",
+      "reference": "REPLACE_WITH_REAL_SCOPED_INVOICE_REFERENCE"
+    }
+  }
+}
