@@ -92,3 +92,7 @@ After departmental releases, follow [Final enterprise lab acceptance](docs/final
 ### Independent operations milestones
 
 Follow [Independent operations milestones](docs/operations-acceptance.md) to collect live Prometheus and backup evidence, inspect departmental quota headroom, validate billing discovery, match release image pins, verify an exact metadata-only LangSmith trace, and preflight private OIDC discovery without an unreviewed cutover.
+
+## Enterprise deployment automation
+
+Use `python -m scripts.deploy_enterprise plan --release-sha ACTUAL_DEPLOYED_SHA` to preview the resumable deployment and acceptance workflow. See [Automated enterprise deployment](docs/automated-enterprise-deployment.md) for the current lab command, optional signed rollouts, identity/agent preparation, approved sandbox drills, billing and independent review gates.
