@@ -20,7 +20,7 @@ read -rp "ACME contact email: " ACME_EMAIL
 python -m scripts.setup_rtellus_sso certificates --project ai-platform-lab-509800 --email "$ACME_EMAIL" --confirm-public-certificates
 ```
 
-Review the resolved official Certbot image digest and type ISSUE. When Certbot
+Review the resolved official Certbot image digest and type ISSUE. When the propagation gate
 prints a challenge, sign in to GoDaddy, choose the domain's DNS page, add a TXT
 record with the displayed token and the corresponding relative name:
 
@@ -29,9 +29,11 @@ record with the displayed token and the corresponding relative name:
 | id.lab.rtellus-maint.com | _acme-challenge.id.lab |
 | agents.lab.rtellus-maint.com | _acme-challenge.agents.lab |
 
-Use the exact value shown by Certbot, wait for public DNS propagation, then
-continue that prompt. Do not delete unrelated TXT records. Repeat for the second
-challenge. After successful issuance, remove only the temporary validation
+Use the exact value shown by the propagation gate. Do not press Enter: the CLI
+polls Google and Cloudflare public DNS automatically and releases the Certbot
+hook only when both return the exact TXT value. If the record does not propagate
+within 20 minutes, the CLI cancels the container before submitting validation.
+Do not delete unrelated TXT records. Repeat for the second challenge. After successful issuance, remove only the temporary validation
 records. Separate certificates and private keys are saved below
 `~/.lsk-ai/tls/rtellus/`; Docker stores the ACME account and renewal history
 in the named volume lsk-rtellus-acme. Restrict local access to these files and
