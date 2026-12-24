@@ -112,7 +112,7 @@ def run(project, sha):
     if [c["image"] for c in pod["containers"] if c["name"]=="platform"]!=[image]:
         raise ValueError("Sandbox image changed")
     marker=uuid4().hex
-    result={"project":project,"release_sha":sha,"marker":marker,"restore_data_pass":False,
+    result={"project":project,"release_sha":sha,"digest":receipt["digest"],"marker":marker,"restore_data_pass":False,
             "pitr_data_pass":False,"scope":"Synthetic marker recovery; elapsed exercise times, not application downtime/RTO or comprehensive data-loss/RPO certification"}
     path=PRIVATE/"resilience-sandbox"/project/"recovery-data.json"
     try:
