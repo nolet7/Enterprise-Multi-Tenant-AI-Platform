@@ -1,0 +1,5 @@
+# Operator tooling only, never included in the runtime image.
+PyYAML>=6,<7
+pip-audit>=2,<3
+bandit>=1.7,<2
+# Install Checkov in an isolated CLI environment (pipx install checkov).
