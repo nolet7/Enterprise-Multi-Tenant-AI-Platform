@@ -2,6 +2,7 @@
 import argparse
 import json
 import re
+import subprocess
 from datetime import datetime, timezone
 
 from scripts.activate_gcp_features import command
@@ -37,8 +38,12 @@ def main():
     want="us-central1-docker.pkg.dev/"+a.project+"/lsk-ai/platform"
     if repo!=want:
         raise ValueError("Unexpected Artifact Registry repository")
-    digest=command("gcloud","artifacts","docker","images","describe",repo+":ci-"+a.release_sha,
-                   "--project",a.project,"--format=value(image_summary.digest)").strip()
+    try:
+        digest=command("gcloud","artifacts","docker","images","describe",repo+":ci-"+a.release_sha,
+                       "--project",a.project,"--format=value(image_summary.digest)").strip()
+    except subprocess.CalledProcessError:
+        raise SystemExit("Cannot resolve signed candidate image. Check the exact signed-release.yml run "
+                         "and registry access before retrying verification.") from None
     if not re.fullmatch(r"sha256:[a-f0-9]{64}",digest):
         raise ValueError("Candidate digest missing")
     image=repo+"@"+digest
