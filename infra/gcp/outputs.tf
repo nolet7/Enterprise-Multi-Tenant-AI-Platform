@@ -31,3 +31,8 @@ output "migration_service_account" {
 output "secret_ids" {
   value = { for k, v in google_secret_manager_secret.platform : k => v.secret_id }
 }
+
+
+output "network_id" {
+  value = google_compute_network.main.id
+}
