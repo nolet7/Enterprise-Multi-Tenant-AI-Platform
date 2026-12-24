@@ -28,9 +28,9 @@ def main():
     p=argparse.ArgumentParser(description=__doc__); p.add_argument("--project",required=True); p.add_argument("--cluster",required=True)
     p.add_argument("--region",required=True); p.add_argument("--namespace",required=True); p.add_argument("--bootstrap-secret",required=True)
     p.add_argument("--duration",type=int,default=1800); p.add_argument("--min-rps",type=float,required=True); p.add_argument("--max-p95-ms",type=float,required=True); p.add_argument("--max-p99-ms",type=float,required=True)
-    p.add_argument("--concurrency",type=int,default=8); p.add_argument("--confirm-disposable-and-costs",action="store_true")
+    p.add_argument("--noisy-share",type=float,default=0);p.add_argument("--concurrency",type=int,default=8); p.add_argument("--confirm-disposable-and-costs",action="store_true")
     a=p.parse_args(); validate(a.project,a.cluster,a.namespace)
-    if not a.confirm_disposable_and_costs or not 1800<=a.duration<=3600 or not 1<=a.concurrency<=32: p.error("Approve disposable cloud costs and a 30–60 minute test")
+    if not a.confirm_disposable_and_costs or not 1800<=a.duration<=3600 or not 1<=a.concurrency<=32 or not 0<=a.noisy_share<1: p.error("Approve disposable cloud costs and a 30–60 minute test")
     ctx=f"gke_{a.project}_{a.region}_{a.cluster}"
     if command("kubectl","config","current-context").strip()!=ctx: raise ValueError("Select sandbox context")
     cluster=json.loads(command("gcloud","container","clusters","describe",a.cluster,"--project",a.project,"--region",a.region,"--format=json"))
@@ -56,7 +56,7 @@ def main():
         if not port: raise ValueError("Private sandbox port-forward failed")
         env=os.environ.copy();env["BOOTSTRAP_TOKEN"]=command("gcloud","secrets","versions","access","latest","--secret",a.bootstrap_secret,"--project",a.project).strip()
         if not env["BOOTSTRAP_TOKEN"]:raise ValueError("Sandbox bootstrap credential missing")
-        result=subprocess.run([sys.executable,"-m","scripts.load_smoke","--url","http://127.0.0.1:"+port,"--confirm-sustained","--duration",str(a.duration),"--min-duration",str(a.duration-1),"--min-rps",str(a.min_rps),"--max-p95-ms",str(a.max_p95_ms),"--max-p99-ms",str(a.max_p99_ms),"--concurrency",str(a.concurrency),"--requests","1000000"],env=env,capture_output=True,text=True)
+        result=subprocess.run([sys.executable,"-m","scripts.load_smoke","--url","http://127.0.0.1:"+port,"--confirm-sustained","--duration",str(a.duration),"--min-duration",str(a.duration-1),"--min-rps",str(a.min_rps),"--max-p95-ms",str(a.max_p95_ms),"--max-p99-ms",str(a.max_p99_ms),"--concurrency",str(a.concurrency),"--requests","1000000","--noisy-share",str(a.noisy_share)],env=env,capture_output=True,text=True)
         report=json.loads(result.stdout)
         save(PRIVATE/"cloud-capacity.json",{"project":a.project,"cluster":a.cluster,"namespace":a.namespace,"observed_at":datetime.now(timezone.utc).isoformat(),"load_pass":result.returncode==0,"report":report,"scope":"Synthetic sandbox; independent capacity and telemetry review required; fixtures remain in sandbox"})
         if result.returncode: raise SystemExit(1)
@@ -66,3 +66,4 @@ def main():
         except subprocess.TimeoutExpired: proc.kill(); proc.wait()
 
 if __name__=="__main__":main()
+
