@@ -1,0 +1,14 @@
+{
+  "project": "ai-platform-lab-509800",
+  "release_sha": "5fb62a8d5b446d393941017420d5e4a824cbe340",
+  "sandbox_project": "lsk-drill-lateef-509800",
+  "max_nodes": 4,
+  "capacity": {
+    "duration": 1800,
+    "concurrency": 8,
+    "min_rps": 10,
+    "max_p95_ms": 500,
+    "max_p99_ms": 1000
+  },
+  "invoice_totals": "~/.lsk-ai/invoice-totals.json"
+}
