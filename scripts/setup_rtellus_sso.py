@@ -70,6 +70,11 @@ def config(keycloak,proxy,connection):
 
 
 def existing_certificates():
+    missing=[label+'/'+kind for label,paths in cert_paths().items()
+             for kind,path in paths.items() if not Path(path).is_file()]
+    if missing:
+        raise SystemExit('Certificate export incomplete: '+', '.join(missing)+
+                         '. Run cert-status, then resume certificates. No deployment performed.')
     for label,host in (('identity',ID),('studio',STUDIO)):
         cert_pair(cert_paths()[label],host)
 
@@ -80,21 +85,51 @@ DNS_RESOLVERS=('https://dns.google/resolve','https://cloudflare-dns.com/dns-quer
 def txt_matches(payload,name,value):
     return payload.get('Status')==0 and any(
         r.get('type')==16 and str(r.get('name','')).rstrip('.').lower()==name.lower()
-        and r.get('data')==json.dumps(value)
+        and r.get('data') in (value,json.dumps(value))
         for r in payload.get('Answer',[]) or [])
 
 
-def public_dns_ready(name,value):
+def public_dns_ready(name,value,report=True):
+    results=[]
     for resolver in DNS_RESOLVERS:
+        label=urlsplit(resolver).hostname
         try:
             url=resolver+'?'+urlencode({'name':name,'type':'TXT'})
             with build_opener(ProxyHandler({}),HTTPSHandler(context=ssl.create_default_context())).open(
                 Request(url,headers={'Accept':'application/dns-json'}),timeout=10
             ) as response:
                 data=json.loads(response.read(65536))
-            if not txt_matches(data,name,value):return False
-        except (OSError,ValueError,TypeError):return False
-    return True
+            matched=txt_matches(data,name,value)
+            status='exact match' if matched else 'DNS status '+str(data.get('Status'))+'; matching TXT absent'
+        except (OSError,ValueError,TypeError,AttributeError) as exc:
+            matched=False
+            status='HTTPS DNS query failed: '+type(exc).__name__
+        if report:print(label+': '+status,flush=True)
+        results.append(matched)
+    return all(results)
+
+
+def certificate_status(tool):
+    for label,paths in cert_paths().items():
+        print(label+': '+', '.join(k+'='+('present' if Path(v).is_file() else 'missing') for k,v in paths.items()))
+    active=command('docker','ps','--filter','name=lsk-acme-','--format','{{.Names}}').strip()
+    print('Active ACME gate:',active or 'none')
+    result=subprocess.run([shutil.which('docker') or 'docker','volume','inspect',VOL],
+                          stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    if result.returncode:
+        print('ACME volume unavailable; cannot check cached certificates.')
+        return
+    image=pinned_image(tool)
+    if not image.startswith('certbot/certbot@sha256:'):raise ValueError('Use official Certbot image')
+    for host in (ID,STUDIO):
+        # Check existence only; never print the certificate/key data.
+        root='/etc/letsencrypt/live/'+host
+        status=command('docker','run','--rm','--mount','type=volume,source='+VOL+',target=/etc/letsencrypt,readonly',
+                       '--entrypoint','sh',image,'-c',
+                       'if test -s "$1/fullchain.pem" && test -s "$1/privkey.pem"; then echo present; else echo missing; fi',
+                       'lsk-cert-status',root).strip()
+        print(host+' ACME volume pair: '+status)
+    print('If an ACME gate is active, do not start another certificate request.')
 
 
 def acquire_certificate(image,email,host):
@@ -155,6 +190,8 @@ def certificates(email,tool):
     if not email or '@' not in email or any(c.isspace() for c in email): raise ValueError('Provide ACME contact email')
     # Never overwrite a deployed certificate using this initial-issue workflow.
     if CFG.exists() or OIDC.exists(): raise ValueError('Existing endpoint configuration: use a reviewed certificate rotation, not initial issuance')
+    if command('docker','ps','--filter','name=lsk-acme-','--format','{{.Names}}').strip():
+        raise SystemExit('An ACME gate is already active. Complete or cancel that terminal before retrying.')
     image=pinned_image(tool)
     if not image.startswith('certbot/certbot@sha256:'): raise ValueError('Use official Certbot image')
     print('Certificate tool:',image,flush=True)
@@ -395,7 +432,7 @@ def cutover(s,ctx,sha):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('phase',choices=('plan','certificates','prepare','stage','cutover','verify'))
+    p.add_argument('phase',choices=('plan','cert-status','certificates','prepare','stage','cutover','verify'))
     p.add_argument('--project',required=True);p.add_argument('--release-sha')
     p.add_argument('--email');p.add_argument('--certbot-image',default=SETTINGS['certificate_tool'])
     p.add_argument('--confirm-public-certificates',action='store_true')
@@ -409,6 +446,8 @@ def main():
         print('Private IdP:',IDP,'\nPrivate Studio:',CALLBACK,'\nPublic certificate TXT names:')
         for host in (ID,STUDIO):print('_acme-challenge.'+host)
         print('No public A records. Separate TLS keys. No cloud or DNS changes in plan.');return
+    if a.phase=='cert-status':
+        certificate_status(a.certbot_image);return
     if a.phase=='certificates':
         if not a.confirm_public_certificates:p.error('Confirm public certificate issuance (hostnames appear in CT logs)')
         certificates(a.email,a.certbot_image);return
