@@ -283,6 +283,16 @@ def dr(a, cfg, phase):
     call(name, "run", *args, *extra, *confirm)
 
 
+def governance_environment(source):
+    # Windows uses APPDATA for its per-user Python site-packages directory.
+    # Preserve OS paths (including a configured Python user base), but never
+    # inherit provider credentials, DB URLs, PYTHONPATH or application config.
+    carry = {"PATH","PATHEXT","SYSTEMROOT","WINDIR","COMSPEC","TEMP","TMP",
+             "HOME","USERPROFILE","HOMEDRIVE","HOMEPATH","APPDATA","LOCALAPPDATA",
+             "LANG","LC_ALL","SYSTEMDRIVE","PYTHONUSERBASE","PYTHONNOUSERSITE"}
+    return {k:v for k,v in source.items() if k.upper() in carry}
+
+
 def local_governance(project, release_sha):
     # No production credentials or database URLs inherited. These tests are
     # synthetic code-level evidence, not a production rollback exercise.
@@ -290,9 +300,7 @@ def local_governance(project, release_sha):
         raise ValueError("Use a clean source checkout for governance regression evidence")
     tested = current_sha()
     suites = ("test_studio.py", "test_oidc.py", "test_enterprise.py")
-    carry = {"PATH","PATHEXT","SYSTEMROOT","WINDIR","COMSPEC","TEMP","TMP",
-             "HOME","USERPROFILE","LANG","LC_ALL","SYSTEMDRIVE"}
-    env = {k:v for k,v in os.environ.items() if k.upper() in carry}
+    env = governance_environment(os.environ)
     result = {"project":project,"release_sha":release_sha,"tested_source_sha":tested,
               "exact_release":tested==release_sha,"suites":{},
               "scope":"Isolated synthetic code regression; not live rollback or independent security acceptance"}
@@ -324,7 +332,7 @@ def review_checklist(project, sha):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("phase", choices=("plan", "run", "status"))
+    p.add_argument("phase", choices=("plan", "run", "status", "governance"))
     p.add_argument("--project", default=PROJECT, choices=(PROJECT,))
     p.add_argument("--release-sha", required=True)
     p.add_argument("--config", type=Path, help="Private config outside Git")
@@ -352,6 +360,17 @@ def main():
         for k,v in status(PRIVATE, a.project, a.release_sha)["gates"].items():
             print(k+": "+v["status"])
         print(json.dumps(pipeline.rows, indent=2))
+        return
+    if a.phase == "governance":
+        if mutations or a.verify_sso or a.local_governance or a.apply or a.config:
+            p.error("Governance-only phase takes project and release SHA only")
+        os.umask(0o077)
+        with lock(PRIVATE/"enterprise-deployment.lock"):
+            pipeline = Pipeline(a.project,a.release_sha,PRIVATE)
+            passed = pipeline.step("governance_regressions",lambda:local_governance(a.project,a.release_sha))
+            review_checklist(a.project,a.release_sha)
+        if not passed:
+            raise SystemExit(1)
         return
     if a.phase == "plan":
         print(json.dumps({"project": a.project, "release_sha": a.release_sha,
